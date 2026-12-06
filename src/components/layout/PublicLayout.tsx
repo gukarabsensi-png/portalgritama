@@ -368,7 +368,7 @@ export function PublicLayout({ children }: PublicLayoutProps) {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-300">
             <p>© {new Date().getFullYear()} {schoolSettings.namaSekolah}. Portal Informasi Sekolah Terpadu.</p>
             <p>
-              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi (Google Apps Script)'}
+              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi (GritamaTech)'}
             </p>
           </div>
         </div>
