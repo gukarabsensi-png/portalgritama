@@ -1,0 +1,417 @@
+import { JobStatus, JobVacancy, UserRoleCode } from '../types/portal';
+
+/**
+ * Menghasilkan slug URL bersih dari judul.
+ */
+export function generateSlug(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+}
+
+/**
+ * Validasi URL aman (mencegah javascript: atau skema berbahaya).
+ */
+export function sanitizeUrl(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    trimmed.startsWith('/') ||
+    /^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed) ||
+    /^data:video\/(mp4|webm|ogg|quicktime);base64,/i.test(trimmed) ||
+    /^data:application\/pdf;base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function extractYouTubeVideoId(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    let candidate = '';
+    if (host === 'youtu.be') {
+      candidate = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      if (parsed.pathname === '/watch') {
+        candidate = parsed.searchParams.get('v') || '';
+      } else {
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        if (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live' || parts[0] === 'v') {
+          candidate = parts[1] || '';
+        }
+      }
+    }
+    return /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isYouTubeUrl(url?: string): boolean {
+  return Boolean(extractYouTubeVideoId(url));
+}
+
+export function getYouTubeEmbedUrl(
+  url?: string,
+  options?: { autoPlay?: boolean; muted?: boolean; controls?: boolean }
+): string {
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) return '';
+  const params = new URLSearchParams({
+    rel: '0',
+    modestbranding: '1',
+    playsinline: '1',
+    controls: options?.controls === false ? '0' : '1',
+  });
+  if (options?.autoPlay) {
+    params.set('autoplay', '1');
+    if (options?.muted !== false) {
+      params.set('mute', '1');
+    }
+  }
+  return `https://www.youtube.com/embed/${videoId}?${params.toString()}`;
+}
+
+export function getYouTubeThumbnailUrl(url?: string): string {
+  const videoId = extractYouTubeVideoId(url);
+  return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+}
+
+export function isVideoMediaUrl(url?: string): boolean {
+  if (!url) return false;
+  if (isYouTubeUrl(url)) return true;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith('data:video/')) return true;
+  if (trimmed.includes('drive.google.com/') && trimmed.includes('ext=mp4')) return true;
+  const withoutQuery = trimmed.split('?')[0].split('#')[0];
+  return /\.(mp4|webm|ogg|mov|m4v)$/.test(withoutQuery);
+}
+
+export function isPdfUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith('data:application/pdf')) return true;
+  if (trimmed.includes('drive.google.com/') && (trimmed.includes('ext=pdf') || trimmed.includes('/preview'))) {
+    return !trimmed.includes('ext=mp4');
+  }
+  const withoutQuery = trimmed.split('?')[0].split('#')[0];
+  return /\.pdf$/.test(withoutQuery);
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca berkas.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function resizeImageToDataUrl(
+  file: File,
+  maxWidth = 512,
+  preserveAlpha = false,
+  maxSizeMb = 4
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(file.type)) {
+      reject(new Error('Format foto harus PNG, JPG, WEBP, atau GIF.'));
+      return;
+    }
+    if (file.size > maxSizeMb * 1024 * 1024) {
+      reject(new Error(`Ukuran foto maksimal ${maxSizeMb} MB.`));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onerror = () => reject(new Error('Berkas gambar tidak valid.'));
+      img.onload = () => {
+        if (img.width <= maxWidth && img.height <= maxWidth && file.size <= 300 * 1024) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, maxWidth / Math.max(img.width, img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const outType = preserveAlpha && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outType, 0.85));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Sanitasi HTML dasar untuk rich-text editor lokal (menghapus tag script/iframe/on* handler).
+ */
+export function sanitizeRichHtml(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+    .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+/**
+ * Menghapus tag HTML untuk ekstraksi teks murni.
+ */
+export function stripHtml(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Hash kata sandi menggunakan Web Crypto SHA-256 + salt (untuk mode preview lokal).
+ * Pada mode PRODUCTION, hashing dilakukan di server Google Apps Script (Security.gs).
+ */
+export async function hashPassword(password: string, salt: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(`${salt}:${password}`);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function createSalt(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export const ROLE_LABELS: Record<UserRoleCode, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  ADMIN_BULETIN: 'Admin Buletin',
+  EDITOR: 'Editor',
+  PENULIS: 'Penulis',
+  ADMIN_BKK: 'Admin BKK & Alumni',
+  GURU: 'Guru',
+  SISWA: 'Siswa',
+  ALUMNI: 'Alumni',
+  PERUSAHAAN: 'Perusahaan',
+};
+
+export type DashboardSectionKey =
+  | 'overview'
+  | 'bulletin_overview'
+  | 'articles'
+  | 'categories'
+  | 'announcements'
+  | 'galleries'
+  | 'bkk_overview'
+  | 'companies'
+  | 'jobs'
+  | 'applications'
+  | 'alumni_portal'
+  | 'alumni_data'
+  | 'tracer_study'
+  | 'reports'
+  | 'users'
+  | 'settings'
+  | 'backup'
+  | 'logs';
+
+export const ROLE_MENU_ACCESS: Record<UserRoleCode, DashboardSectionKey[]> = {
+  SUPER_ADMIN: [
+    'overview',
+    'bulletin_overview',
+    'articles',
+    'categories',
+    'announcements',
+    'galleries',
+    'bkk_overview',
+    'companies',
+    'jobs',
+    'applications',
+    'alumni_data',
+    'tracer_study',
+    'reports',
+    'users',
+    'settings',
+    'backup',
+    'logs',
+  ],
+  ADMIN_BULETIN: ['overview', 'bulletin_overview', 'articles', 'categories', 'announcements', 'galleries'],
+  EDITOR: ['overview', 'bulletin_overview', 'articles', 'categories', 'announcements'],
+  PENULIS: ['overview', 'bulletin_overview', 'articles'],
+  ADMIN_BKK: [
+    'overview',
+    'announcements',
+    'bkk_overview',
+    'companies',
+    'jobs',
+    'applications',
+    'alumni_data',
+    'tracer_study',
+    'reports',
+  ],
+  GURU: ['overview', 'bulletin_overview', 'articles', 'announcements', 'galleries'],
+  SISWA: ['overview', 'bulletin_overview', 'articles', 'jobs'],
+  ALUMNI: ['overview', 'alumni_portal', 'jobs', 'applications', 'tracer_study'],
+  PERUSAHAAN: ['overview', 'bkk_overview', 'companies', 'jobs', 'applications'],
+};
+
+export const ANNOUNCEMENT_MANAGE_ROLES: UserRoleCode[] = [
+  'SUPER_ADMIN',
+  'ADMIN_BULETIN',
+  'EDITOR',
+  'ADMIN_BKK',
+];
+
+export const COMPANY_CONTACT_ROLES: UserRoleCode[] = [
+  'SUPER_ADMIN',
+  'ADMIN_BKK',
+  'PERUSAHAAN',
+];
+
+export function hasAnnouncementManageAccess(role: UserRoleCode | undefined): boolean {
+  if (!role) return false;
+  return ANNOUNCEMENT_MANAGE_ROLES.includes(role);
+}
+
+export function canViewCompanyContact(role: UserRoleCode | undefined): boolean {
+  if (!role) return false;
+  return COMPANY_CONTACT_ROLES.includes(role);
+}
+
+export function canViewSpecificCompanyContact(
+  user: { role: UserRoleCode; companyId?: string } | undefined | null,
+  companyId?: string
+): boolean {
+  if (!user) return false;
+  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_BKK') {
+    return true;
+  }
+  if (user.role === 'PERUSAHAAN') {
+    return !companyId || user.companyId === companyId;
+  }
+  return false;
+}
+
+export function hasSectionAccess(role: UserRoleCode | undefined, section: DashboardSectionKey): boolean {
+  if (!role) return false;
+  return ROLE_MENU_ACCESS[role]?.includes(section) ?? false;
+}
+
+export function formatTanggalId(iso: string): string {
+  if (!iso) return '-';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+/**
+ * Mengecek apakah batas waktu/tanggal penutupan lowongan sudah terlewati.
+ * - Jika format tanggal saja (YYYY-MM-DD), lowongan dianggap tutup setelah hari tersebut berakhir.
+ * - Jika format menyertakan jam (ISO timestamp / HH:mm), membandingkan langsung terhadap waktu saat ini.
+ */
+export function isJobDeadlinePassed(batasAkhir?: string, referenceDate = new Date()): boolean {
+  if (!batasAkhir) return false;
+  const trimmed = batasAkhir.trim();
+  if (!trimmed) return false;
+
+  if (trimmed.includes('T') || /\d{2}:\d{2}/.test(trimmed)) {
+    const parsed = new Date(trimmed).getTime();
+    return !Number.isNaN(parsed) && referenceDate.getTime() > parsed;
+  }
+
+  const dateOnly = trimmed.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) {
+    const parsed = new Date(trimmed).getTime();
+    return !Number.isNaN(parsed) && referenceDate.getTime() > parsed;
+  }
+
+  const localToday = [
+    referenceDate.getFullYear(),
+    String(referenceDate.getMonth() + 1).padStart(2, '0'),
+    String(referenceDate.getDate()).padStart(2, '0'),
+  ].join('-');
+  return localToday > dateOnly;
+}
+
+export function getEffectiveJobStatus(job: { status: JobStatus; batasAkhir?: string }): JobStatus {
+  if ((job.status === 'Active' || job.status === 'Expired') && isJobDeadlinePassed(job.batasAkhir)) {
+    return 'Closed';
+  }
+  return job.status;
+}
+
+function getClosingTimestamp(batasAkhir?: string): number {
+  if (!batasAkhir) return Number.MAX_SAFE_INTEGER;
+  const trimmed = batasAkhir.trim();
+  if (!trimmed) return Number.MAX_SAFE_INTEGER;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const t = new Date(`${trimmed}T23:59:59`).getTime();
+    return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+  }
+  const t = new Date(trimmed).getTime();
+  return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+}
+
+export type JobClosingSortMode = 'soonest' | 'newest_deadline' | 'oldest_deadline';
+
+export function sortJobsByClosingDate(
+  jobs: JobVacancy[],
+  mode: JobClosingSortMode = 'soonest'
+): JobVacancy[] {
+  return [...jobs].sort((a, b) => {
+    const timeA = getClosingTimestamp(a.batasAkhir);
+    const timeB = getClosingTimestamp(b.batasAkhir);
+
+    if (mode === 'newest_deadline') {
+      if (timeB !== timeA) return timeB - timeA;
+      return b.tanggalPublikasi.localeCompare(a.tanggalPublikasi);
+    }
+    if (mode === 'oldest_deadline') {
+      if (timeA !== timeB) return timeA - timeB;
+      return b.tanggalPublikasi.localeCompare(a.tanggalPublikasi);
+    }
+
+    // Default 'soonest': lowongan aktif diurutkan dari penutupan terdekat, diikuti lowongan ditutup
+    const statusA = getEffectiveJobStatus(a);
+    const statusB = getEffectiveJobStatus(b);
+    const rank = (s: JobStatus) => (s === 'Active' ? 0 : s === 'Closed' || s === 'Expired' ? 1 : 2);
+    const rankDiff = rank(statusA) - rank(statusB);
+    if (rankDiff !== 0) return rankDiff;
+
+    if (statusA === 'Closed' || statusA === 'Expired') {
+      if (timeB !== timeA) return timeB - timeA;
+    } else if (timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return b.tanggalPublikasi.localeCompare(a.tanggalPublikasi);
+  });
+}
