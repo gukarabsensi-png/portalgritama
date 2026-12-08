@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
-import { APP_CONFIG } from '../config/appConfig';
+import { APP_CONFIG, GENERATED_MEDIA_PATHS } from '../config/appConfig';
 import { INITIAL_DEMO_DATABASE } from '../data/demoSeed';
 import { getPortalAdapter } from '../services';
 import { AuthSession, SchoolSettings } from '../types/portal';
@@ -39,12 +39,66 @@ interface PortalContextValue {
 
 const PortalContext = createContext<PortalContextValue | null>(null);
 
+const PRODUCTION_SETTINGS_CACHE_KEY = 'isip_cached_school_settings_v1';
+
+const PRODUCTION_INITIAL_SCHOOL_SETTINGS: SchoolSettings = {
+  id: 'school-1',
+  namaSekolah: 'SMK PGRI 1 Taman',
+  npsn: '',
+  logoUrl: '',
+  bannerUrl: GENERATED_MEDIA_PATHS.heroCampus,
+  alamat: '',
+  email: '',
+  telepon: '',
+  website: 'https://smkpgri1taman.sch.id',
+  kepalaSekolah: '',
+  wakaHubinmas: '',
+  kepalaBkk: '',
+  pengelolaBuletin: '',
+  visi: '',
+  misi: [],
+  kompetensiJurusan: [],
+  warnaIdentitas: '#0F294A',
+  warnaAksenBkk: '#15803D',
+  warnaAksenInfo: '#EA580C',
+  tagline: 'Portal Informasi Resmi SMK PGRI 1 Taman — Media Gritama, BKK & Jejaring Alumni',
+  bkkAutoApproveCompanyJobs: false,
+  bkkContactEmail: 'bkk@smkpgri1taman.sch.id',
+  bkkContactWhatsapp: '',
+  tracerActivePeriod: '2026',
+  tracerAllowEdit: true,
+  socialMedia: normalizeSocialMediaSettings(DEFAULT_SOCIAL_MEDIA_SETTINGS),
+  createdAt: '',
+  updatedAt: '',
+};
+
+function loadInitialProductionSchoolSettings(): SchoolSettings {
+  if (typeof window === 'undefined') {
+    return PRODUCTION_INITIAL_SCHOOL_SETTINGS;
+  }
+  try {
+    const raw = window.localStorage.getItem(PRODUCTION_SETTINGS_CACHE_KEY);
+    if (!raw) return PRODUCTION_INITIAL_SCHOOL_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<SchoolSettings> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return PRODUCTION_INITIAL_SCHOOL_SETTINGS;
+    }
+    return {
+      ...PRODUCTION_INITIAL_SCHOOL_SETTINGS,
+      ...parsed,
+      namaSekolah: String(parsed.namaSekolah || '').trim() || PRODUCTION_INITIAL_SCHOOL_SETTINGS.namaSekolah,
+      misi: Array.isArray(parsed.misi) ? parsed.misi : [],
+      kompetensiJurusan: Array.isArray(parsed.kompetensiJurusan) ? parsed.kompetensiJurusan : [],
+      socialMedia: normalizeSocialMediaSettings(parsed.socialMedia),
+    };
+  } catch {
+    return PRODUCTION_INITIAL_SCHOOL_SETTINGS;
+  }
+}
+
 const INITIAL_SCHOOL_SETTINGS_BY_MODE: SchoolSettings =
   APP_CONFIG.APP_MODE === 'PRODUCTION'
-    ? {
-        ...INITIAL_DEMO_DATABASE.schoolSettings,
-        socialMedia: normalizeSocialMediaSettings(DEFAULT_SOCIAL_MEDIA_SETTINGS),
-      }
+    ? loadInitialProductionSchoolSettings()
     : INITIAL_DEMO_DATABASE.schoolSettings;
 
 export function PortalProvider({ children }: { children: React.ReactNode }) {
@@ -72,6 +126,13 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     };
     setSchoolSettings(normalized);
     applyDefaultSchoolMeta(normalized);
+    if (APP_CONFIG.APP_MODE === 'PRODUCTION' && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(PRODUCTION_SETTINGS_CACHE_KEY, JSON.stringify(normalized));
+      } catch {
+        // Abaikan jika storage browser penuh atau mode privat
+      }
+    }
   }, []);
 
   const refreshSchoolSettings = useCallback(async () => {
@@ -90,6 +151,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   }, [adapter]);
 
   useEffect(() => {
+    applyDefaultSchoolMeta(INITIAL_SCHOOL_SETTINGS_BY_MODE);
     refreshSchoolSettings();
     refreshSession();
   }, [refreshSchoolSettings, refreshSession]);

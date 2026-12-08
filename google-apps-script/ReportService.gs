@@ -24,7 +24,7 @@ function getTracerStatistics(token, filters) {
 
     if (isDefaultFilter) {
       try {
-        var cachedRaw = CacheService.getScriptCache().get('TRACER_STATS_ALL_V1');
+        var cachedRaw = CacheService.getScriptCache().get('TRACER_STATS_ALL_V2');
         if (cachedRaw) {
           return ok_(JSON.parse(cachedRaw));
         }
@@ -65,7 +65,7 @@ function getTracerStatistics(token, filters) {
     filteredAlumni.forEach(function (a) { alumniIdMap[a.id] = true; });
     var filteredTracers = tracers.filter(function (t) {
       if (!alumniIdMap[t.alumniId]) return false;
-      if (f.periode && f.periode !== 'ALL' && t.periode !== f.periode) return false;
+      if (f.periode && f.periode !== 'ALL' && String(t.periode || '') !== String(f.periode)) return false;
       return true;
     });
 
@@ -202,7 +202,7 @@ function getTracerStatistics(token, filters) {
     };
     if (isDefaultFilter) {
       try {
-        CacheService.getScriptCache().put('TRACER_STATS_ALL_V1', JSON.stringify(resultStats), 180);
+        CacheService.getScriptCache().put('TRACER_STATS_ALL_V2', JSON.stringify(resultStats), 180);
       } catch (cacheWriteErr) {}
     }
     return ok_(resultStats);

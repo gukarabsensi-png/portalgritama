@@ -560,22 +560,32 @@ export class MockDataAdapter implements PortalDataAdapter {
     try {
       const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
       if (!payload.judul.trim()) return { success: false, error: 'Judul berita wajib diisi.' };
+      const canPin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BULETIN' || actor.role === 'EDITOR';
       const initialStatus: ArticleStatus =
         actor.role === 'PENULIS' || actor.role === 'GURU'
           ? payload.status === 'Published'
             ? 'Menunggu persetujuan'
             : payload.status
           : payload.status;
+      const isFeatured = canPin ? Boolean(payload.featured) : false;
+      const newId = makeId('ART');
+
+      if (isFeatured && initialStatus === 'Published') {
+        this.db.articles.forEach((a) => {
+          if (a.id !== newId && a.featured) a.featured = false;
+        });
+      }
 
       const created: Article = {
         ...payload,
-        id: makeId('ART'),
+        id: newId,
         slug: payload.slug || generateSlug(payload.judul),
         gambarUtama: sanitizeUrl(payload.gambarUtama),
         isiBerita: sanitizeRichHtml(payload.isiBerita),
         penulisId: actor.id,
         penulisNama: payload.penulisNama || actor.nama,
         status: initialStatus,
+        featured: isFeatured,
         views: 0,
         createdAt: nowIso(),
         updatedAt: nowIso(),
@@ -599,10 +609,19 @@ export class MockDataAdapter implements PortalDataAdapter {
       if ((actor.role === 'PENULIS' || actor.role === 'GURU') && current.penulisId !== actor.id) {
         return { success: false, error: 'Anda hanya dapat mengubah artikel milik Anda sendiri.' };
       }
+      const canPin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BULETIN' || actor.role === 'EDITOR';
       const nextStatus =
         (actor.role === 'PENULIS' || actor.role === 'GURU') && payload.status === 'Published'
           ? 'Menunggu persetujuan'
           : payload.status ?? current.status;
+      const nextFeatured =
+        canPin && payload.featured !== undefined ? Boolean(payload.featured) : Boolean(current.featured);
+
+      if (nextFeatured && nextStatus === 'Published') {
+        this.db.articles.forEach((a) => {
+          if (a.id !== id && a.featured) a.featured = false;
+        });
+      }
 
       this.db.articles[idx] = {
         ...current,
@@ -611,6 +630,7 @@ export class MockDataAdapter implements PortalDataAdapter {
         gambarUtama: payload.gambarUtama !== undefined ? sanitizeUrl(payload.gambarUtama) : current.gambarUtama,
         isiBerita: payload.isiBerita !== undefined ? sanitizeRichHtml(payload.isiBerita) : current.isiBerita,
         status: nextStatus,
+        featured: nextFeatured,
         updatedAt: nowIso(),
       };
       this.logActivity('UBAH_ARTIKEL', 'Buletin', `Memperbarui artikel "${this.db.articles[idx].judul}".`);
@@ -627,6 +647,11 @@ export class MockDataAdapter implements PortalDataAdapter {
       const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
       const article = this.db.articles.find((a) => a.id === id);
       if (!article) return { success: false, error: 'Artikel tidak ditemukan.' };
+      if (nextStatus === 'Published' && article.featured) {
+        this.db.articles.forEach((a) => {
+          if (a.id !== id && a.featured) a.featured = false;
+        });
+      }
       article.status = nextStatus;
       article.editorId = actor.id;
       if (catatanEditor !== undefined) article.catatanEditor = catatanEditor;

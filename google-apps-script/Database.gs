@@ -44,6 +44,66 @@ var CACHE_TTL_SECONDS_ = 300;
 var CACHE_CHUNK_CHARS_ = 75000;
 var CACHE_MAX_CHUNKS_ = 8;
 
+var TEXT_COLUMNS_MAP_ = {
+  nisn: true,
+  nis: true,
+  alumniNisn: true,
+  nomorWhatsapp: true,
+  alumniWhatsapp: true,
+  npsn: true,
+  telepon: true,
+  bkkContactWhatsapp: true,
+  periode: true,
+  kontakHrd: true,
+  tanggalLahir: true,
+  tanggalPublikasi: true,
+  batasAkhir: true,
+  tanggalMulai: true,
+  tanggalSelesai: true,
+  tanggal: true,
+  waktu: true
+};
+
+var DATE_ONLY_COLUMNS_MAP_ = {
+  tanggalLahir: true,
+  tanggalPublikasi: true,
+  batasAkhir: true,
+  tanggalMulai: true,
+  tanggalSelesai: true,
+  tanggal: true,
+  tanggalPendaftaran: true,
+  tanggalVerifikasiStatus: true
+};
+
+function formatTextColumns_(sheet, headers, startRow, numRows) {
+  if (!sheet || typeof sheet.getRange !== 'function' || !numRows || numRows <= 0) return;
+  try {
+    for (var col = 0; col < headers.length; col++) {
+      var h = headers[col];
+      if (h && TEXT_COLUMNS_MAP_[h]) {
+        sheet.getRange(startRow, col + 1, numRows, 1).setNumberFormat('@');
+      }
+    }
+  } catch (e) {
+    // Abaikan jika API format sementara tidak tersedia
+  }
+}
+
+function normalizeSheetCellValue_(header, val) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    if (DATE_ONLY_COLUMNS_MAP_[header]) {
+      try {
+        if (typeof Utilities !== 'undefined' && typeof Session !== 'undefined') {
+          return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        }
+      } catch (e) {}
+      return val.toISOString().slice(0, 10);
+    }
+    return val.toISOString();
+  }
+  return val;
+}
+
 var PUBLIC_SNAP_SHEETS_ = {
   SCHOOL_SETTINGS: true,
   ARTICLES: true,
@@ -132,17 +192,28 @@ function invalidateSheetCache_(sheetName) {
     var cache = CacheService.getScriptCache();
     var keysToRemove = [];
     if (sheetName) {
-      keysToRemove.push('SH_' + sheetName + '_V1_META');
-      if (sheetName === 'SCHOOL_SETTINGS') keysToRemove.push('CFG_SCHOOL_SETTINGS_V1');
-      if (PUBLIC_SNAP_SHEETS_[sheetName]) keysToRemove.push('PUB_SNAP_V1_META');
+      keysToRemove.push('SH_' + sheetName + '_V1_META', 'SH_' + sheetName + '_V2_META');
+      if (sheetName === 'SCHOOL_SETTINGS') {
+        keysToRemove.push('CFG_SCHOOL_SETTINGS_V1', 'CFG_SCHOOL_SETTINGS_V2');
+      }
+      if (PUBLIC_SNAP_SHEETS_[sheetName]) {
+        keysToRemove.push('PUB_SNAP_V1_META', 'PUB_SNAP_V2_META');
+      }
       if (sheetName === 'ALUMNI' || sheetName === 'TRACER_STUDY' || sheetName === 'COMPANIES') {
-        keysToRemove.push('TRACER_STATS_ALL_V1');
+        keysToRemove.push('TRACER_STATS_ALL_V1', 'TRACER_STATS_ALL_V2');
       }
     } else {
       Object.keys(SHEET_SCHEMAS).forEach(function (sName) {
-        keysToRemove.push('SH_' + sName + '_V1_META');
+        keysToRemove.push('SH_' + sName + '_V1_META', 'SH_' + sName + '_V2_META');
       });
-      keysToRemove.push('CFG_SCHOOL_SETTINGS_V1', 'PUB_SNAP_V1_META', 'TRACER_STATS_ALL_V1');
+      keysToRemove.push(
+        'CFG_SCHOOL_SETTINGS_V1',
+        'CFG_SCHOOL_SETTINGS_V2',
+        'PUB_SNAP_V1_META',
+        'PUB_SNAP_V2_META',
+        'TRACER_STATS_ALL_V1',
+        'TRACER_STATS_ALL_V2'
+      );
     }
     if (keysToRemove.length > 0) {
       cache.removeAll(keysToRemove);
@@ -237,7 +308,7 @@ function readAllRows_(sheetName) {
   if (EXEC_ROW_CACHE_[sheetName]) {
     return cloneRowsArray_(EXEC_ROW_CACHE_[sheetName]);
   }
-  var cachedRows = getCachedChunkedJson_('SH_' + sheetName + '_V1');
+  var cachedRows = getCachedChunkedJson_('SH_' + sheetName + '_V2');
   if (Array.isArray(cachedRows)) {
     EXEC_ROW_CACHE_[sheetName] = cachedRows;
     return cloneRowsArray_(cachedRows);
@@ -248,7 +319,7 @@ function readAllRows_(sheetName) {
   var lastCol = sheet.getLastColumn();
   if (lastRow <= 1 || lastCol === 0) {
     EXEC_ROW_CACHE_[sheetName] = [];
-    putCachedChunkedJson_('SH_' + sheetName + '_V1', [], CACHE_TTL_SECONDS_);
+    putCachedChunkedJson_('SH_' + sheetName + '_V2', [], CACHE_TTL_SECONDS_);
     return [];
   }
   var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
@@ -259,13 +330,13 @@ function readAllRows_(sheetName) {
     var rowObj = {};
     for (var j = 0; j < headers.length; j++) {
       if (headers[j]) {
-        rowObj[headers[j]] = values[i][j];
+        rowObj[headers[j]] = normalizeSheetCellValue_(headers[j], values[i][j]);
       }
     }
     if (rowObj.id) rows.push(rowObj);
   }
   EXEC_ROW_CACHE_[sheetName] = rows;
-  putCachedChunkedJson_('SH_' + sheetName + '_V1', rows, CACHE_TTL_SECONDS_);
+  putCachedChunkedJson_('SH_' + sheetName + '_V2', rows, CACHE_TTL_SECONDS_);
   return cloneRowsArray_(rows);
 }
 
@@ -280,9 +351,12 @@ function insertRow_(sheetName, record) {
     record.createdAt = record.createdAt || now;
     record.updatedAt = now;
     var rowArray = headers.map(function (h) {
-      return record[h] !== undefined ? record[h] : '';
+      var val = record[h] !== undefined ? record[h] : '';
+      return TEXT_COLUMNS_MAP_[h] && val !== '' ? String(val) : val;
     });
-    sheet.appendRow(rowArray);
+    var nextRow = Math.max(sheet.getLastRow() + 1, 2);
+    formatTextColumns_(sheet, headers, nextRow, 1);
+    sheet.getRange(nextRow, 1, 1, headers.length).setValues([rowArray]);
     invalidateSheetCache_(sheetName);
     return record;
   } finally {
@@ -306,14 +380,18 @@ function updateRowById_(sheetName, id, patch) {
         var merged = {};
         for (var j = 0; j < headers.length; j++) {
           if (headers[j]) {
-            merged[headers[j]] = values[i][j];
+            merged[headers[j]] = normalizeSheetCellValue_(headers[j], values[i][j]);
           }
         }
         Object.keys(patch).forEach(function (k) {
           merged[k] = patch[k];
         });
         merged.updatedAt = new Date().toISOString();
-        var updatedArr = headers.map(function (h) { return merged[h] !== undefined ? merged[h] : ''; });
+        var updatedArr = headers.map(function (h) {
+          var val = merged[h] !== undefined ? merged[h] : '';
+          return TEXT_COLUMNS_MAP_[h] && val !== '' ? String(val) : val;
+        });
+        formatTextColumns_(sheet, headers, i + 1, 1);
         sheet.getRange(i + 1, 1, 1, headers.length).setValues([updatedArr]);
         invalidateSheetCache_(sheetName);
         return merged;
@@ -368,10 +446,12 @@ function insertRowsBatch_(sheetName, records) {
       copy.updatedAt = now;
       prepared.push(copy);
       return headers.map(function (h) {
-        return copy[h] !== undefined ? copy[h] : '';
+        var val = copy[h] !== undefined ? copy[h] : '';
+        return TEXT_COLUMNS_MAP_[h] && val !== '' ? String(val) : val;
       });
     });
     var startRow = Math.max(sheet.getLastRow() + 1, 2);
+    formatTextColumns_(sheet, headers, startRow, rows2D.length);
     sheet.getRange(startRow, 1, rows2D.length, headers.length).setValues(rows2D);
     invalidateSheetCache_(sheetName);
     return prepared;
@@ -418,7 +498,7 @@ function updateRowsBatchById_(sheetName, updates) {
       var merged = {};
       for (var j = 0; j < headers.length; j++) {
         if (headers[j]) {
-          merged[headers[j]] = values[i][j];
+          merged[headers[j]] = normalizeSheetCellValue_(headers[j], values[i][j]);
         }
       }
       Object.keys(patch).forEach(function (k) {
@@ -426,7 +506,8 @@ function updateRowsBatchById_(sheetName, updates) {
       });
       merged.updatedAt = now;
       values[i] = headers.map(function (h) {
-        return merged[h] !== undefined ? merged[h] : '';
+        var val = merged[h] !== undefined ? merged[h] : '';
+        return TEXT_COLUMNS_MAP_[h] && val !== '' ? String(val) : val;
       });
       updatedRecords.push(merged);
       if (minDirtyIdx === -1) minDirtyIdx = i;
@@ -435,6 +516,7 @@ function updateRowsBatchById_(sheetName, updates) {
 
     if (minDirtyIdx !== -1) {
       var dirtyCount = maxDirtyIdx - minDirtyIdx + 1;
+      formatTextColumns_(sheet, headers, minDirtyIdx + 2, dirtyCount);
       sheet.getRange(minDirtyIdx + 2, 1, dirtyCount, headers.length)
         .setValues(values.slice(minDirtyIdx, maxDirtyIdx + 1));
       invalidateSheetCache_(sheetName);

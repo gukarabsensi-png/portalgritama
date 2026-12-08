@@ -140,6 +140,16 @@ function doPost(e) {
 function hydrateSchoolSettings_(s) {
   if (!s) return null;
   var copy = Object.assign({}, s);
+  var strFields = [
+    'id', 'namaSekolah', 'npsn', 'logoUrl', 'bannerUrl', 'alamat', 'email',
+    'telepon', 'website', 'kepalaSekolah', 'wakaHubinmas', 'kepalaBkk',
+    'pengelolaBuletin', 'visi', 'warnaIdentitas', 'warnaAksenBkk',
+    'warnaAksenInfo', 'tagline', 'bkkContactEmail', 'bkkContactWhatsapp',
+    'tracerActivePeriod'
+  ];
+  strFields.forEach(function (f) {
+    copy[f] = copy[f] !== undefined && copy[f] !== null ? String(copy[f]) : '';
+  });
   try {
     copy.misi = copy.misiJson ? JSON.parse(copy.misiJson) : (Array.isArray(copy.misi) ? copy.misi : []);
   } catch (e) {
@@ -152,6 +162,7 @@ function hydrateSchoolSettings_(s) {
   } catch (e2) {
     copy.kompetensiJurusan = [];
   }
+  copy.warnaIdentitas = copy.warnaIdentitas || '#0F294A';
   copy.warnaAksenBkk = copy.warnaAksenBkk || '#15803D';
   copy.warnaAksenInfo = copy.warnaAksenInfo || '#EA580C';
   copy.bkkAutoApproveCompanyJobs = copy.bkkAutoApproveCompanyJobs === true || copy.bkkAutoApproveCompanyJobs === 'true';
@@ -176,7 +187,7 @@ function hydrateSchoolSettings_(s) {
 function getSchoolSettings() {
   try {
     try {
-      var cachedRaw = CacheService.getScriptCache().get('CFG_SCHOOL_SETTINGS_V1');
+      var cachedRaw = CacheService.getScriptCache().get('CFG_SCHOOL_SETTINGS_V2');
       if (cachedRaw) {
         return ok_(hydrateSchoolSettings_(JSON.parse(cachedRaw)));
       }
@@ -187,7 +198,7 @@ function getSchoolSettings() {
     if (rows.length === 0) return fail_('Pengaturan sekolah belum diinisialisasi. Jalankan initializeSystem() di Apps Script.');
     var hydrated = hydrateSchoolSettings_(rows[0]);
     try {
-      CacheService.getScriptCache().put('CFG_SCHOOL_SETTINGS_V1', JSON.stringify(hydrated), 300);
+      CacheService.getScriptCache().put('CFG_SCHOOL_SETTINGS_V2', JSON.stringify(hydrated), 300);
     } catch (cacheWriteErr) {}
     return ok_(hydrated);
   } catch (e) {
@@ -199,6 +210,11 @@ function updateSchoolSettings(token, payload) {
   try {
     var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
     var patch = Object.assign({}, payload || {});
+    ['namaSekolah', 'npsn', 'telepon', 'bkkContactWhatsapp', 'email', 'bkkContactEmail', 'website', 'tracerActivePeriod'].forEach(function (f) {
+      if (patch[f] !== undefined && patch[f] !== null) {
+        patch[f] = String(patch[f]);
+      }
+    });
     if (Array.isArray(patch.misi)) {
       patch.misiJson = JSON.stringify(patch.misi);
       delete patch.misi;
@@ -395,12 +411,12 @@ function getDashboardSnapshot(token) {
     var sess = getSession_(token);
     var actor = sess ? sess.user : null;
     if (!actor) {
-      var cachedPub = getCachedChunkedJson_('PUB_SNAP_V1');
+      var cachedPub = getCachedChunkedJson_('PUB_SNAP_V2');
       if (cachedPub) {
         return ok_(cachedPub);
       }
       var pubSnap = buildFullDashboardSnapshot_(null);
-      putCachedChunkedJson_('PUB_SNAP_V1', pubSnap, 180);
+      putCachedChunkedJson_('PUB_SNAP_V2', pubSnap, 180);
       return ok_(pubSnap);
     }
     var snap = buildFullDashboardSnapshot_(actor);

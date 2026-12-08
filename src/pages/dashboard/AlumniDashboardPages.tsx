@@ -1450,8 +1450,12 @@ const VALID_WORK_STATUSES: AlumniWorkStatus[] = [
 
 const VALID_VERIFY_STATUSES: AlumniVerificationStatus[] = ['Menunggu', 'Terverifikasi', 'Ditolak'];
 
+function asStr(val: unknown): string {
+  return val === null || val === undefined ? '' : String(val);
+}
+
 function normalizeCsvKey(raw: string): string {
-  return raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return asStr(raw).toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 function normalizeWorkStatus(raw?: string): AlumniWorkStatus | undefined {
@@ -1625,12 +1629,13 @@ export function AlumniAdminDataPage() {
     if (search.trim()) {
       const q = search.toLowerCase();
       return (
-        a.namaLengkap.toLowerCase().includes(q) ||
-        a.nisn.includes(q) ||
-        a.jurusan.toLowerCase().includes(q) ||
-        (a.perusahaanSaatIni || '').toLowerCase().includes(q) ||
-        (a.jabatanSaatIni || '').toLowerCase().includes(q) ||
-        (a.statusPekerjaanSaatIni || '').toLowerCase().includes(q)
+        asStr(a.namaLengkap).toLowerCase().includes(q) ||
+        asStr(a.nisn).toLowerCase().includes(q) ||
+        asStr(a.nis).toLowerCase().includes(q) ||
+        asStr(a.jurusan).toLowerCase().includes(q) ||
+        asStr(a.perusahaanSaatIni).toLowerCase().includes(q) ||
+        asStr(a.jabatanSaatIni).toLowerCase().includes(q) ||
+        asStr(a.statusPekerjaanSaatIni).toLowerCase().includes(q)
       );
     }
     return true;
@@ -1688,22 +1693,22 @@ export function AlumniAdminDataPage() {
 
     setEditingAlumni(a);
     setCrudForm({
-      namaLengkap: a.namaLengkap || '',
-      nisn: a.nisn || '',
-      nis: !a.nis || a.nis === '-' ? '' : a.nis,
-      tahunLulus: a.tahunLulus || new Date().getFullYear(),
-      jurusan: a.jurusan || jurusanOptions[0] || '',
+      namaLengkap: asStr(a.namaLengkap),
+      nisn: asStr(a.nisn),
+      nis: !asStr(a.nis) || asStr(a.nis) === '-' ? '' : asStr(a.nis),
+      tahunLulus: Number(a.tahunLulus) || new Date().getFullYear(),
+      jurusan: asStr(a.jurusan) || jurusanOptions[0] || '',
       jenisKelamin: a.jenisKelamin || 'Laki-laki',
-      tempatLahir: a.tempatLahir || '',
-      tanggalLahir: a.tanggalLahir || '',
-      email: a.email || '',
-      nomorWhatsapp: !a.nomorWhatsapp || a.nomorWhatsapp === '-' ? '' : a.nomorWhatsapp,
-      alamat: !a.alamat || a.alamat === '-' ? '' : a.alamat,
+      tempatLahir: asStr(a.tempatLahir),
+      tanggalLahir: asStr(a.tanggalLahir),
+      email: asStr(a.email),
+      nomorWhatsapp: !asStr(a.nomorWhatsapp) || asStr(a.nomorWhatsapp) === '-' ? '' : asStr(a.nomorWhatsapp),
+      alamat: !asStr(a.alamat) || asStr(a.alamat) === '-' ? '' : asStr(a.alamat),
       verifikasiStatus: a.verifikasiStatus || 'Menunggu',
       statusPekerjaanSaatIni: a.statusPekerjaanSaatIni || '',
-      companyIdSaatIni: a.companyIdSaatIni || '',
-      perusahaanSaatIni: a.perusahaanSaatIni || '',
-      jabatanSaatIni: a.jabatanSaatIni || '',
+      companyIdSaatIni: asStr(a.companyIdSaatIni),
+      perusahaanSaatIni: asStr(a.perusahaanSaatIni),
+      jabatanSaatIni: asStr(a.jabatanSaatIni),
       kesesuaianJurusan:
         (matchedTracer?.kesesuaianJurusan as string) === 'Kurang Sesuai' ||
         matchedTracer?.kesesuaianJurusan === 'Tidak Sesuai'
@@ -1727,29 +1732,29 @@ export function AlumniAdminDataPage() {
         crudForm.statusPekerjaanSaatIni === 'Berwirausaha';
 
       const payload: AdminAlumniUpsertPayload = {
-        namaLengkap: crudForm.namaLengkap.trim(),
-        nisn: crudForm.nisn.trim(),
-        nis: crudForm.nis.trim(),
+        namaLengkap: asStr(crudForm.namaLengkap).trim(),
+        nisn: asStr(crudForm.nisn).trim(),
+        nis: asStr(crudForm.nis).trim(),
         tahunLulus: Number(crudForm.tahunLulus),
-        jurusan: crudForm.jurusan.trim(),
+        jurusan: asStr(crudForm.jurusan).trim(),
         jenisKelamin: crudForm.jenisKelamin,
-        tempatLahir: crudForm.tempatLahir.trim() || undefined,
-        tanggalLahir: crudForm.tanggalLahir.trim() || undefined,
-        email: crudForm.email.trim() || undefined,
-        nomorWhatsapp: crudForm.nomorWhatsapp.trim() || undefined,
-        alamat: crudForm.alamat.trim() || undefined,
+        tempatLahir: asStr(crudForm.tempatLahir).trim() || undefined,
+        tanggalLahir: asStr(crudForm.tanggalLahir).trim() || undefined,
+        email: asStr(crudForm.email).trim() || undefined,
+        nomorWhatsapp: asStr(crudForm.nomorWhatsapp).trim() || undefined,
+        alamat: asStr(crudForm.alamat).trim() || undefined,
         verifikasiStatus: crudForm.verifikasiStatus,
         statusPekerjaanSaatIni: crudForm.statusPekerjaanSaatIni || undefined,
         companyIdSaatIni:
           crudForm.statusPekerjaanSaatIni === 'Bekerja' ? crudForm.companyIdSaatIni || undefined : undefined,
         perusahaanSaatIni: crudForm.statusPekerjaanSaatIni
-          ? matchedComp?.namaPerusahaan || crudForm.perusahaanSaatIni.trim() || undefined
+          ? matchedComp?.namaPerusahaan || asStr(crudForm.perusahaanSaatIni).trim() || undefined
           : undefined,
         jabatanSaatIni: crudForm.statusPekerjaanSaatIni
-          ? crudForm.jabatanSaatIni.trim() || undefined
+          ? asStr(crudForm.jabatanSaatIni).trim() || undefined
           : undefined,
         kesesuaianJurusan: supportsKesesuaian ? crudForm.kesesuaianJurusan : undefined,
-        password: !editingAlumni && crudForm.password.trim() ? crudForm.password.trim() : undefined,
+        password: !editingAlumni && asStr(crudForm.password).trim() ? asStr(crudForm.password).trim() : undefined,
       };
 
       const res = editingAlumni
@@ -2041,12 +2046,12 @@ export function AlumniAdminDataPage() {
       return;
     }
 
-    const existingNisn = new Set(alumniList.map((a) => a.nisn.trim()).filter(Boolean));
+    const existingNisn = new Set(alumniList.map((a) => asStr(a.nisn).trim()).filter(Boolean));
     const existingNis = new Set(
-      alumniList.map((a) => a.nis.trim()).filter((v) => v && v !== '-')
+      alumniList.map((a) => asStr(a.nis).trim()).filter((v) => v && v !== '-')
     );
     const existingEmail = new Set(
-      alumniList.map((a) => a.email.trim().toLowerCase()).filter(Boolean)
+      alumniList.map((a) => asStr(a.email).trim().toLowerCase()).filter(Boolean)
     );
     const batchNisn = new Set<string>();
     const batchEmail = new Set<string>();
@@ -2157,15 +2162,26 @@ export function AlumniAdminDataPage() {
       return;
     }
 
+    let parsed: { headers: string[]; rows: string[][] };
     try {
-      const { headers, rows } = await parseCsvFile(file);
-      processParsedAlumniCsv(headers, rows, file.name);
-    } catch {
-      const msg = 'Gagal membaca file CSV. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.';
+      parsed = await parseCsvFile(file);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      const msg = `Gagal membaca file CSV${detail}. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.`;
       setUploadError(msg);
       showToast(msg, 'error');
+      inputEl.value = '';
+      return;
     } finally {
       inputEl.value = '';
+    }
+
+    try {
+      processParsedAlumniCsv(parsed.headers, parsed.rows, file.name);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memproses pratinjau data CSV.';
+      setUploadError(msg);
+      showToast(msg, 'error');
     }
   };
 
@@ -3017,8 +3033,10 @@ export function AlumniAdminDataPage() {
                   try {
                     const { headers, rows } = await parseCsvFile(dropped);
                     processParsedAlumniCsv(headers, rows, dropped.name);
-                  } catch {
-                    setUploadError('Gagal membaca file yang dilepas.');
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Gagal membaca file yang dilepas.';
+                    setUploadError(msg);
+                    showToast(msg, 'error');
                   }
                 }}
                 className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700"
@@ -3520,33 +3538,33 @@ export function TracerStudyManagerPage() {
     session?.user.role === 'SUPER_ADMIN' ||
     session?.user.role === 'ADMIN_BKK';
 
-  const tahunOptions = Array.from(new Set(tracers.map((t) => t.tahunLulus))).sort((a, b) => b - a);
+  const tahunOptions = Array.from(new Set(tracers.map((t) => Number(t.tahunLulus)).filter(Boolean))).sort((a, b) => b - a);
   const jurusanOptions = Array.from(
     new Set([
-      ...(schoolSettings.kompetensiJurusan || []),
-      ...tracers.map((t) => t.kompetensiKeahlian).filter(Boolean),
+      ...(schoolSettings.kompetensiJurusan || []).map((j) => asStr(j)),
+      ...tracers.map((t) => asStr(t.kompetensiKeahlian)).filter(Boolean),
     ])
-  ).sort((a, b) => a.localeCompare(b));
+  ).sort((a, b) => asStr(a).localeCompare(asStr(b)));
 
   const perusahaanOptions = (() => {
     const seen = new Map<string, string>();
     companies.forEach((c) => {
-      const key = normalizeTracerCompanyKey(c.namaPerusahaan);
-      if (key && !seen.has(key)) seen.set(key, c.namaPerusahaan.trim());
+      const key = normalizeTracerCompanyKey(asStr(c.namaPerusahaan));
+      if (key && !seen.has(key)) seen.set(key, asStr(c.namaPerusahaan).trim());
     });
     tracers.forEach((t) => {
-      const key = normalizeTracerCompanyKey(t.namaPerusahaan);
-      if (key && !seen.has(key)) seen.set(key, (t.namaPerusahaan || '').trim());
+      const key = normalizeTracerCompanyKey(asStr(t.namaPerusahaan));
+      if (key && !seen.has(key)) seen.set(key, asStr(t.namaPerusahaan).trim());
     });
-    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    return Array.from(seen.values()).sort((a, b) => asStr(a).localeCompare(asStr(b)));
   })();
 
   const periodeOptions = Array.from(
     new Set([
-      schoolSettings.tracerActivePeriod,
-      ...tracers.map((t) => t.periode).filter(Boolean),
-    ])
-  ).sort((a, b) => b.localeCompare(a));
+      asStr(schoolSettings.tracerActivePeriod),
+      ...tracers.map((t) => asStr(t.periode)).filter(Boolean),
+    ].filter(Boolean))
+  ).sort((a, b) => asStr(b).localeCompare(asStr(a)));
 
   const selectedCompanyFilterNorm =
     filterPerusahaan !== 'ALL' ? normalizeTracerCompanyKey(filterPerusahaan) : '';
@@ -4011,17 +4029,17 @@ export function TracerStudyManagerPage() {
         : undefined;
 
       let matched: Alumni | undefined;
-      if (nisn) matched = alumniList.find((a) => a.nisn.trim() === nisn);
-      if (!matched && email) matched = alumniList.find((a) => a.email.trim().toLowerCase() === email);
+      if (nisn) matched = alumniList.find((a) => asStr(a.nisn).trim() === nisn);
+      if (!matched && email) matched = alumniList.find((a) => asStr(a.email).trim().toLowerCase() === email);
       if (!matched && namaLengkap) {
         const normNama = namaLengkap.toLowerCase();
         if (tahunLulus) {
           matched = alumniList.find(
-            (a) => a.namaLengkap.trim().toLowerCase() === normNama && a.tahunLulus === tahunLulus
+            (a) => asStr(a.namaLengkap).trim().toLowerCase() === normNama && Number(a.tahunLulus) === tahunLulus
           );
         }
         if (!matched) {
-          const sameName = alumniList.filter((a) => a.namaLengkap.trim().toLowerCase() === normNama);
+          const sameName = alumniList.filter((a) => asStr(a.namaLengkap).trim().toLowerCase() === normNama);
           if (sameName.length === 1) matched = sameName[0];
         }
       }
@@ -4083,15 +4101,26 @@ export function TracerStudyManagerPage() {
       return;
     }
 
+    let parsed: { headers: string[]; rows: string[][] };
     try {
-      const { headers, rows } = await parseCsvFile(file);
-      processParsedTracerCsv(headers, rows, file.name);
-    } catch {
-      const msg = 'Gagal membaca file CSV. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.';
+      parsed = await parseCsvFile(file);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      const msg = `Gagal membaca file CSV${detail}. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.`;
       setUploadError(msg);
       showToast(msg, 'error');
+      inputEl.value = '';
+      return;
     } finally {
       inputEl.value = '';
+    }
+
+    try {
+      processParsedTracerCsv(parsed.headers, parsed.rows, file.name);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memproses pratinjau data CSV Tracer Study.';
+      setUploadError(msg);
+      showToast(msg, 'error');
     }
   };
 
@@ -4883,8 +4912,10 @@ export function TracerStudyManagerPage() {
                   try {
                     const { headers, rows } = await parseCsvFile(dropped);
                     processParsedTracerCsv(headers, rows, dropped.name);
-                  } catch {
-                    setUploadError('Gagal membaca file yang dilepas.');
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Gagal membaca file yang dilepas.';
+                    setUploadError(msg);
+                    showToast(msg, 'error');
                   }
                 }}
                 className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700"

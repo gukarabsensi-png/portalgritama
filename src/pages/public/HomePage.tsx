@@ -10,6 +10,7 @@ import {
   FileText,
   GraduationCap,
   Megaphone,
+  Star,
   TrendingUp,
 } from 'lucide-react';
 import { GENERATED_MEDIA_PATHS } from '../../config/appConfig';
@@ -93,7 +94,14 @@ export function HomePage() {
 
   const getCategoryName = (id: string) => categories.find((c) => c.id === id)?.nama || 'Buletin';
 
-  const leadArticle = articles.find((a) => a.featured) || articles[0];
+  const leadArticle =
+    [...articles]
+      .filter((a) => a.featured)
+      .sort((a, b) =>
+        String(b.updatedAt || b.tanggalPublikasi || '').localeCompare(
+          String(a.updatedAt || a.tanggalPublikasi || '')
+        )
+      )[0] || articles[0];
   const latestArticles = articles.filter((a) => a.id !== leadArticle?.id).slice(0, 3);
   const popularArticles = [...articles].sort((a, b) => b.views - a.views).slice(0, 4);
   const achievementArticles = articles
@@ -297,6 +305,15 @@ export function HomePage() {
                 <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      {leadArticle.featured && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                            <Star className="w-3.5 h-3.5 fill-current" />
+                            Berita Utama
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
                       <span className="font-semibold text-[#2563EB] dark:text-blue-400">
                         {getCategoryName(leadArticle.categoryId)}
                       </span>

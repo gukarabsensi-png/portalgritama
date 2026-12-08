@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -980,28 +980,35 @@ function readAndResizeImageFile(
   });
 }
 
+const asText = (val: unknown, fallback = ''): string => {
+  if (val === null || val === undefined) return fallback;
+  return String(val);
+};
+
 const normalizeSchoolSettingsForm = (s: SchoolSettings): SchoolSettings => ({
   ...s,
-  namaSekolah: s.namaSekolah || '',
-  tagline: s.tagline || '',
-  npsn: s.npsn || '',
-  alamat: s.alamat || '',
-  email: s.email || '',
-  bkkContactEmail: s.bkkContactEmail || '',
-  telepon: s.telepon || '',
-  bkkContactWhatsapp: s.bkkContactWhatsapp || '',
-  website: s.website || '',
-  logoUrl: s.logoUrl || '',
-  bannerUrl: s.bannerUrl || '',
-  warnaIdentitas: s.warnaIdentitas || '#0F294A',
-  visi: s.visi || '',
-  misi: Array.isArray(s.misi) ? s.misi : [],
-  kompetensiJurusan: Array.isArray(s.kompetensiJurusan) ? s.kompetensiJurusan : [],
-  kepalaSekolah: s.kepalaSekolah || '',
-  wakaHubinmas: s.wakaHubinmas || '',
-  kepalaBkk: s.kepalaBkk || '',
-  pengelolaBuletin: s.pengelolaBuletin || '',
-  tracerActivePeriod: s.tracerActivePeriod || 'Tracer Study 2025',
+  namaSekolah: asText(s.namaSekolah),
+  tagline: asText(s.tagline),
+  npsn: asText(s.npsn),
+  alamat: asText(s.alamat),
+  email: asText(s.email),
+  bkkContactEmail: asText(s.bkkContactEmail),
+  telepon: asText(s.telepon),
+  bkkContactWhatsapp: asText(s.bkkContactWhatsapp),
+  website: asText(s.website),
+  logoUrl: asText(s.logoUrl),
+  bannerUrl: asText(s.bannerUrl),
+  warnaIdentitas: asText(s.warnaIdentitas, '#0F294A'),
+  visi: asText(s.visi),
+  misi: Array.isArray(s.misi) ? s.misi.map((m) => asText(m)).filter(Boolean) : [],
+  kompetensiJurusan: Array.isArray(s.kompetensiJurusan)
+    ? s.kompetensiJurusan.map((j) => asText(j)).filter(Boolean)
+    : [],
+  kepalaSekolah: asText(s.kepalaSekolah),
+  wakaHubinmas: asText(s.wakaHubinmas),
+  kepalaBkk: asText(s.kepalaBkk),
+  pengelolaBuletin: asText(s.pengelolaBuletin),
+  tracerActivePeriod: asText(s.tracerActivePeriod, 'Tracer Study 2025'),
   tracerAllowEdit: Boolean(s.tracerAllowEdit),
   socialMedia: normalizeSocialMediaSettings(s.socialMedia),
 });
@@ -1019,13 +1026,18 @@ export function SchoolSettingsPage() {
   const [uploadingField, setUploadingField] = useState<'logo' | 'banner' | null>(null);
   const [saving, setSaving] = useState(false);
   const [socialErrors, setSocialErrors] = useState<Partial<Record<SocialPlatformKey | 'whatsapp', string>>>({});
+  const lastSettingsSnapshotRef = useRef<string>('');
 
   useEffect(() => {
-    setForm(normalizeSchoolSettingsForm(schoolSettings));
-    setMisiText((schoolSettings.misi || []).join('\n'));
+    const serialized = JSON.stringify(schoolSettings);
+    if (lastSettingsSnapshotRef.current === serialized) return;
+    lastSettingsSnapshotRef.current = serialized;
+    const normalized = normalizeSchoolSettingsForm(schoolSettings);
+    setForm(normalized);
+    setMisiText((normalized.misi || []).join('\n'));
     setJurusanText(
-      (schoolSettings.kompetensiJurusan && schoolSettings.kompetensiJurusan.length > 0
-        ? schoolSettings.kompetensiJurusan
+      (normalized.kompetensiJurusan && normalized.kompetensiJurusan.length > 0
+        ? normalized.kompetensiJurusan
         : DEFAULT_JURUSAN_LIST
       ).join('\n')
     );
@@ -1122,7 +1134,7 @@ export function SchoolSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.namaSekolah.trim() || !form.npsn.trim()) {
+    if (!asText(form.namaSekolah).trim() || !asText(form.npsn).trim()) {
       showToast('Nama Sekolah dan NPSN wajib diisi.', 'error');
       return;
     }
@@ -1149,23 +1161,46 @@ export function SchoolSettingsPage() {
       const normalizedSocial = normalizeSocialMediaSettings(latestSocial);
       const res = await adapter.updateSchoolSettings({
         ...form,
+        namaSekolah: asText(form.namaSekolah).trim(),
+        npsn: asText(form.npsn).trim(),
+        telepon: asText(form.telepon).trim(),
+        bkkContactWhatsapp: asText(form.bkkContactWhatsapp).trim(),
+        email: asText(form.email).trim(),
+        bkkContactEmail: asText(form.bkkContactEmail).trim(),
+        website: asText(form.website).trim(),
+        tracerActivePeriod: asText(form.tracerActivePeriod).trim(),
         socialMedia: normalizedSocial,
         misi: misiText.split('\n').map((s) => s.trim()).filter(Boolean),
         kompetensiJurusan: jurusanText.split('\n').map((s) => s.trim()).filter(Boolean),
       });
       if (res.success) {
         if (res.data) {
+          lastSettingsSnapshotRef.current = JSON.stringify(res.data);
           applySchoolSettings(res.data);
+          setForm(normalizeSchoolSettingsForm(res.data));
+        } else {
+          await refreshSchoolSettings();
         }
-        await refreshSchoolSettings();
         showToast('Identitas & pengaturan media sosial sekolah berhasil disimpan.', 'success');
       } else {
-        showToast(res.error || 'Gagal menyimpan.', 'error');
+        showToast(res.error || 'Gagal menyimpan pengaturan sekolah.', 'error');
       }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan pengaturan.', 'error');
     } finally {
       setSaving(false);
     }
   };
+
+  const activeSocialCount = SOCIAL_PLATFORM_META.filter((meta) => {
+    const entry = socialState[meta.key];
+    return Boolean(entry?.enabled && entry?.url.trim() && validateSocialUrl(entry.url, meta.label).valid);
+  }).length;
+  const activeWaFloating = Boolean(
+    socialState.whatsapp?.enabled &&
+      socialState.whatsapp?.number.trim() &&
+      validateWhatsappNumber(socialState.whatsapp.number).valid
+  );
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -1355,8 +1390,14 @@ export function SchoolSettingsPage() {
                 <Share2 className="w-4 h-4 text-[#2563EB]" /> Media Sosial Resmi &amp; WhatsApp Admin/Humas
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Ikon hanya tampil di halaman publik (Header/Topbar, Footer, dan Floating WhatsApp) bila tautan diisi dan berstatus Aktif.
+                Ikon hanya tampil di halaman publik (Header/Topbar, Footer, dan Floating WhatsApp) bila tautan diisi dan berstatus Aktif. Jangan lupa klik tombol <strong>Simpan Identitas &amp; Media Sosial</strong> di bawah setelah mengisi.
               </p>
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 shrink-0">
+              Topbar &amp; Footer: <strong>{activeSocialCount}/4 aktif</strong> · Floating WA:{' '}
+              <strong className={activeWaFloating ? 'text-[#15803D]' : 'text-slate-500'}>
+                {activeWaFloating ? 'Aktif' : 'Nonaktif'}
+              </strong>
             </div>
           </div>
 
@@ -1479,6 +1520,20 @@ export function SchoolSettingsPage() {
                           : 'border-slate-200 dark:border-slate-700'
                       }`}
                     />
+                    {!socialState.whatsapp?.number && asText(form.bkkContactWhatsapp).trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateWhatsappConfig({
+                            number: asText(form.bkkContactWhatsapp).trim(),
+                            enabled: true,
+                          })
+                        }
+                        className="px-2.5 py-2 text-xs font-medium rounded-lg border border-emerald-200 dark:border-emerald-900 text-[#15803D] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap"
+                      >
+                        Pakai WA BKK
+                      </button>
+                    )}
                     {socialState.whatsapp?.number && (
                       <button
                         type="button"

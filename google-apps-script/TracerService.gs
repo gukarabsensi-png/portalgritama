@@ -14,6 +14,17 @@ function normalizeKesesuaianJurusan_(val) {
 function hydrateTracer_(row) {
   if (!row) return row;
   var copy = Object.assign({}, row);
+  var strFields = [
+    'id', 'alumniId', 'alumniNama', 'kompetensiKeahlian', 'periode',
+    'statusPengisian', 'statusSetelahLulus', 'companyId', 'namaPerusahaan',
+    'jabatan', 'bidangPekerjaan', 'lokasiKerja', 'kesesuaianJurusan',
+    'namaPerguruanTinggi', 'programStudi', 'jenisUsaha',
+    'pengalamanPelatihan', 'sertifikasiKompetensi', 'saranUntukSekolah',
+    'submittedAt'
+  ];
+  strFields.forEach(function (f) {
+    copy[f] = copy[f] !== undefined && copy[f] !== null ? String(copy[f]) : '';
+  });
   copy.tahunLulus = Number(copy.tahunLulus || 0);
   copy.tahunMulaiBekerja = copy.tahunMulaiBekerja ? Number(copy.tahunMulaiBekerja) : undefined;
   try {
@@ -181,9 +192,9 @@ function updateTracerStudy(token, id, payload) {
   try {
     var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
     var tracers = readAllRows_('TRACER_STUDY');
-    var existing = tracers.filter(function (t) { return t.id === id; })[0];
+    var existing = tracers.filter(function (t) { return String(t.id) === String(id); })[0];
     if (!existing) throw new Error('Data tracer study tidak ditemukan.');
-    if (actor.role === 'ALUMNI' && actor.alumniId !== existing.alumniId) {
+    if (actor.role === 'ALUMNI' && String(actor.alumniId) !== String(existing.alumniId)) {
       throw new Error('Anda hanya dapat mengubah tracer study milik sendiri.');
     }
 
@@ -237,11 +248,13 @@ function deleteTracerStudy(token, id) {
   try {
     var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
     var tracers = readAllRows_('TRACER_STUDY');
-    var target = tracers.filter(function (t) { return t.id === id; })[0];
+    var target = tracers.filter(function (t) { return String(t.id) === String(id); })[0];
     if (!target) throw new Error('Data tracer study tidak ditemukan.');
     deleteRowById_('TRACER_STUDY', id);
 
-    var remaining = tracers.filter(function (t) { return t.id !== id && t.alumniId === target.alumniId; });
+    var remaining = tracers.filter(function (t) {
+      return String(t.id) !== String(id) && String(t.alumniId) === String(target.alumniId);
+    });
     if (remaining.length === 0) {
       updateRowById_('ALUMNI', target.alumniId, {
         statusPekerjaanSaatIni: '',

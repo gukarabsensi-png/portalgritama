@@ -60,9 +60,9 @@ export function PublicLayout({ children }: PublicLayoutProps) {
         <div className="bg-[#0F294A] text-slate-200 border-b border-white/10 no-print">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-4 text-xs">
             <div className="hidden sm:flex items-center gap-3 text-slate-300 truncate">
-              <span className="truncate">{schoolSettings.email}</span>
-              <span aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">{schoolSettings.telepon}</span>
+              {schoolSettings.email && <span className="truncate">{schoolSettings.email}</span>}
+              {schoolSettings.email && schoolSettings.telepon && <span aria-hidden="true">·</span>}
+              {schoolSettings.telepon && <span className="whitespace-nowrap">{schoolSettings.telepon}</span>}
             </div>
             <div className="flex items-center gap-2 ml-auto">
               <span className="text-[11px] text-slate-300 hidden md:inline">Kanal Resmi:</span>
@@ -358,16 +358,29 @@ export function PublicLayout({ children }: PublicLayoutProps) {
               />
               <div>
                 <h3 className="font-display font-bold text-lg text-white">{schoolSettings.namaSekolah}</h3>
-                <p className="text-xs text-slate-300">NPSN: {schoolSettings.npsn}</p>
+                {schoolSettings.npsn && (
+                  <p className="text-xs text-slate-300">NPSN: {schoolSettings.npsn}</p>
+                )}
               </div>
             </div>
-            <p className="text-sm text-slate-300 max-w-md leading-relaxed">{schoolSettings.tagline}</p>
-            <div className="text-xs text-slate-300 space-y-1 pt-2">
-              <p>{schoolSettings.alamat}</p>
-              <p>
-                Email: {schoolSettings.email} · Telp: {schoolSettings.telepon}
-              </p>
-            </div>
+            {schoolSettings.tagline && (
+              <p className="text-sm text-slate-300 max-w-md leading-relaxed">{schoolSettings.tagline}</p>
+            )}
+            {(schoolSettings.alamat || schoolSettings.email || schoolSettings.telepon) && (
+              <div className="text-xs text-slate-300 space-y-1 pt-2">
+                {schoolSettings.alamat && <p>{schoolSettings.alamat}</p>}
+                {(schoolSettings.email || schoolSettings.telepon) && (
+                  <p>
+                    {[
+                      schoolSettings.email ? `Email: ${schoolSettings.email}` : '',
+                      schoolSettings.telepon ? `Telp: ${schoolSettings.telepon}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
+              </div>
+            )}
             {hasAnyTopbarSocial && (
               <div className="pt-3 space-y-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
@@ -410,7 +423,7 @@ export function PublicLayout({ children }: PublicLayoutProps) {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-300">
             <p>© {new Date().getFullYear()} {schoolSettings.namaSekolah}. Portal Informasi Sekolah Terpadu.</p>
             <p>
-              Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi GritamaTech'}
+              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi (Google Apps Script)'}
             </p>
           </div>
         </div>

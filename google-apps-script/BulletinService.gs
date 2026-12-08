@@ -12,6 +12,19 @@ function generateSlug_(text) {
     .replace(/-+/g, '-');
 }
 
+function isFeaturedFlag_(val) {
+  return val === true || val === 'true' || val === 'TRUE' || val === 1 || val === '1';
+}
+
+function unpinOtherFeaturedArticles_(excludeId) {
+  var rows = readAllRows_('ARTICLES');
+  rows.forEach(function (row) {
+    if (String(row.id) !== String(excludeId) && isFeaturedFlag_(row.featured)) {
+      updateRowById_('ARTICLES', row.id, { featured: false });
+    }
+  });
+}
+
 function hydrateArticle_(row) {
   if (!row) return row;
   var copy = Object.assign({}, row);
@@ -25,7 +38,7 @@ function hydrateArticle_(row) {
     copy.tagIds = [];
   }
   copy.views = Number(copy.views || 0);
-  copy.featured = copy.featured === true || copy.featured === 'true';
+  copy.featured = isFeaturedFlag_(copy.featured);
   return copy;
 }
 
@@ -69,13 +82,20 @@ function createArticle(token, payload) {
   try {
     var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
     var judul = sanitizeText_(requireNonEmpty_(payload && payload.judul, 'Judul berita'));
+    var canPin = ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
     var status = (actor.role === 'PENULIS' || actor.role === 'GURU') && payload.status === 'Published'
       ? 'Menunggu persetujuan'
       : (payload && payload.status) || 'Draft';
     var slug = sanitizeText_((payload && payload.slug) || '') || generateSlug_(judul);
+    var isFeatured = canPin ? isFeaturedFlag_(payload && payload.featured) : false;
+    var newId = 'ART-' + Utilities.getUuid().slice(0, 8);
+
+    if (isFeatured && status === 'Published') {
+      unpinOtherFeaturedArticles_(newId);
+    }
 
     var created = insertRow_('ARTICLES', {
-      id: 'ART-' + Utilities.getUuid().slice(0, 8),
+      id: newId,
       judul: judul,
       slug: slug,
       subjudul: sanitizeText_((payload && payload.subjudul) || ''),
@@ -91,7 +111,7 @@ function createArticle(token, payload) {
       metaDescription: sanitizeText_((payload && payload.metaDescription) || ''),
       status: status,
       views: 0,
-      featured: Boolean(payload && payload.featured)
+      featured: isFeatured
     });
     logActivity_(actor, 'TAMBAH_ARTIKEL', 'Buletin', 'Membuat artikel: ' + judul);
     return ok_(hydrateArticle_(created), 'Artikel berhasil disimpan.');
@@ -110,6 +130,7 @@ function updateArticle(token, id, payload) {
       throw new Error('Anda hanya dapat mengubah artikel milik Anda sendiri.');
     }
 
+    var canPin = ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
     var patch = Object.assign({}, payload || {});
     if (patch.judul !== undefined) {
       patch.judul = sanitizeText_(patch.judul);
@@ -129,6 +150,18 @@ function updateArticle(token, id, payload) {
     if ((actor.role === 'PENULIS' || actor.role === 'GURU') && patch.status === 'Published') {
       patch.status = 'Menunggu persetujuan';
     }
+    if (!canPin) {
+      delete patch.featured;
+    } else if (patch.featured !== undefined) {
+      patch.featured = isFeaturedFlag_(patch.featured);
+    }
+
+    var resultingStatus = patch.status !== undefined ? patch.status : current.status;
+    var resultingFeatured = patch.featured !== undefined ? patch.featured : isFeaturedFlag_(current.featured);
+    if (resultingFeatured && resultingStatus === 'Published') {
+      unpinOtherFeaturedArticles_(id);
+    }
+
     var updated = updateRowById_('ARTICLES', id, patch);
     logActivity_(actor, 'UBAH_ARTIKEL', 'Buletin', 'Memperbarui artikel ID ' + id);
     return ok_(hydrateArticle_(updated), 'Artikel berhasil diperbarui.');
@@ -140,6 +173,12 @@ function updateArticle(token, id, payload) {
 function publishArticle(token, id, nextStatus, catatanEditor) {
   try {
     var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+    var rows = readAllRows_('ARTICLES');
+    var current = rows.filter(function (a) { return String(a.id) === String(id); })[0];
+    if (!current) throw new Error('Artikel tidak ditemukan.');
+    if (nextStatus === 'Published' && isFeaturedFlag_(current.featured)) {
+      unpinOtherFeaturedArticles_(id);
+    }
     var updated = updateRowById_('ARTICLES', id, {
       status: nextStatus,
       editorId: actor.id,

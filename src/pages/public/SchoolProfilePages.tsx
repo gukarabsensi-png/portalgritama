@@ -42,11 +42,15 @@ export function SchoolProfilePage() {
               size="lg"
             />
             <div>
-              <p className="text-xs font-mono text-slate-500">NPSN: {schoolSettings.npsn}</p>
+              {schoolSettings.npsn && (
+                <p className="text-xs font-mono text-slate-500">NPSN: {schoolSettings.npsn}</p>
+              )}
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F294A] dark:text-white">
                 {schoolSettings.namaSekolah}
               </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{schoolSettings.tagline}</p>
+              {schoolSettings.tagline && (
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{schoolSettings.tagline}</p>
+              )}
             </div>
           </div>
 
@@ -86,7 +90,7 @@ export function SchoolProfilePage() {
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50">
               <p className="text-xs text-slate-500">Kepala Sekolah</p>
               <p className="font-semibold text-sm text-slate-900 dark:text-white mt-1">
-                {schoolSettings.kepalaSekolah}
+                {schoolSettings.kepalaSekolah || '-'}
               </p>
             </div>
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50">
@@ -98,13 +102,13 @@ export function SchoolProfilePage() {
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50">
               <p className="text-xs text-slate-500">Kepala BKK</p>
               <p className="font-semibold text-sm text-slate-900 dark:text-white mt-1">
-                {schoolSettings.kepalaBkk}
+                {schoolSettings.kepalaBkk || '-'}
               </p>
             </div>
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50">
               <p className="text-xs text-slate-500">Pengelola Buletin</p>
               <p className="font-semibold text-sm text-slate-900 dark:text-white mt-1">
-                {schoolSettings.pengelolaBuletin}
+                {schoolSettings.pengelolaBuletin || '-'}
               </p>
             </div>
           </div>
@@ -140,31 +144,46 @@ export function ContactPage() {
             Hubungi {schoolSettings.namaSekolah}
           </h1>
           <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300">
-            <div className="flex items-start gap-3">
-              <MapPin className="w-4 h-4 text-[#2563EB] mt-1 shrink-0" />
-              <p>{schoolSettings.alamat}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Phone className="w-4 h-4 text-[#2563EB] shrink-0" />
-              <p>{schoolSettings.telepon}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Mail className="w-4 h-4 text-[#2563EB] shrink-0" />
-              <p>{schoolSettings.email}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Globe className="w-4 h-4 text-[#2563EB] shrink-0" />
-              <p>{schoolSettings.website}</p>
-            </div>
-            <div className="flex items-start gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <Building2 className="w-4 h-4 text-[#15803D] mt-0.5 shrink-0" />
-              <div>
-                <p className="font-semibold text-slate-900 dark:text-white">Layanan Kemitraan BKK</p>
-                <p className="text-xs text-slate-500">
-                  Email: {schoolSettings.bkkContactEmail} · WhatsApp: {schoolSettings.bkkContactWhatsapp}
-                </p>
+            {schoolSettings.alamat && (
+              <div className="flex items-start gap-3">
+                <MapPin className="w-4 h-4 text-[#2563EB] mt-1 shrink-0" />
+                <p>{schoolSettings.alamat}</p>
               </div>
-            </div>
+            )}
+            {schoolSettings.telepon && (
+              <div className="flex items-center gap-3">
+                <Phone className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <p>{schoolSettings.telepon}</p>
+              </div>
+            )}
+            {schoolSettings.email && (
+              <div className="flex items-center gap-3">
+                <Mail className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <p>{schoolSettings.email}</p>
+              </div>
+            )}
+            {schoolSettings.website && (
+              <div className="flex items-center gap-3">
+                <Globe className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <p>{schoolSettings.website}</p>
+              </div>
+            )}
+            {(schoolSettings.bkkContactEmail || schoolSettings.bkkContactWhatsapp) && (
+              <div className="flex items-start gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <Building2 className="w-4 h-4 text-[#15803D] mt-0.5 shrink-0" />
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">Layanan Kemitraan BKK</p>
+                  <p className="text-xs text-slate-500">
+                    {[
+                      schoolSettings.bkkContactEmail ? `Email: ${schoolSettings.bkkContactEmail}` : '',
+                      schoolSettings.bkkContactWhatsapp ? `WhatsApp: ${schoolSettings.bkkContactWhatsapp}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
+              </div>
+            )}
             {(getActiveSocialLinks(schoolSettings.socialMedia).length > 0 ||
               Boolean(getActiveWhatsappContact(schoolSettings.socialMedia))) && (
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">

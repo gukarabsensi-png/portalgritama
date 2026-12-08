@@ -25,6 +25,16 @@ function normalizeAlumniWorkStatus_(val) {
 function hydrateAlumni_(row) {
   if (!row) return row;
   var copy = Object.assign({}, row);
+  var strFields = [
+    'id', 'userId', 'namaLengkap', 'nisn', 'nis', 'jurusan', 'jenisKelamin',
+    'tempatLahir', 'tanggalLahir', 'email', 'nomorWhatsapp', 'alamat',
+    'fotoProfil', 'cvUrl', 'cvFileName', 'verifikasiStatus', 'catatanVerifikasi',
+    'statusPekerjaanSaatIni', 'perusahaanSaatIni', 'companyIdSaatIni',
+    'jabatanSaatIni', 'sumberVerifikasi', 'tanggalVerifikasiStatus'
+  ];
+  strFields.forEach(function (f) {
+    copy[f] = copy[f] !== undefined && copy[f] !== null ? String(copy[f]) : '';
+  });
   copy.tahunLulus = Number(copy.tahunLulus || 0);
   copy.sedangMencariKerja = copy.sedangMencariKerja === true || copy.sedangMencariKerja === 'true';
   try {
@@ -48,6 +58,9 @@ function hydrateAlumni_(row) {
 function hydrateAlumniEducation_(row) {
   if (!row) return row;
   var copy = Object.assign({}, row);
+  ['id', 'alumniId', 'jenjang', 'institusi', 'programStudi'].forEach(function (f) {
+    copy[f] = copy[f] !== undefined && copy[f] !== null ? String(copy[f]) : '';
+  });
   copy.tahunMasuk = Number(copy.tahunMasuk || 0);
   copy.tahunLulus = copy.tahunLulus ? Number(copy.tahunLulus) : undefined;
   copy.masihAktif = copy.masihAktif === true || copy.masihAktif === 'true';
@@ -57,6 +70,9 @@ function hydrateAlumniEducation_(row) {
 function hydrateAlumniEmployment_(row) {
   if (!row) return row;
   var copy = Object.assign({}, row);
+  ['id', 'alumniId', 'companyId', 'namaPerusahaan', 'jabatan', 'bidangPekerjaan', 'lokasiKerja', 'sumberData'].forEach(function (f) {
+    copy[f] = copy[f] !== undefined && copy[f] !== null ? String(copy[f]) : '';
+  });
   copy.tahunMulai = Number(copy.tahunMulai || 0);
   copy.tahunSelesai = copy.tahunSelesai ? Number(copy.tahunSelesai) : undefined;
   copy.masihBekerja = copy.masihBekerja === true || copy.masihBekerja === 'true';

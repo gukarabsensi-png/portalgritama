@@ -132,19 +132,34 @@ export function buildWhatsappHref(number?: string, message?: string): string {
 }
 
 export function normalizeSocialMediaSettings(
-  raw?: Partial<SocialMediaSettings> | null
+  raw?: Partial<SocialMediaSettings> | string | null
 ): SocialMediaSettings {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  let src: Partial<SocialMediaSettings> = {};
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        src = JSON.parse(trimmed) as Partial<SocialMediaSettings>;
+      } catch {
+        src = {};
+      }
+    }
+  } else if (raw && typeof raw === 'object') {
+    src = raw;
+  }
+
   const normalizeLink = (key: SocialPlatformKey) => {
     const entry = src[key];
     const urlCheck = validateSocialUrl(entry?.url || '', key);
+    const enabledVal = entry?.enabled as unknown;
     return {
       url: urlCheck.valid ? urlCheck.normalized : '',
-      enabled: entry?.enabled !== false,
+      enabled: enabledVal !== false && enabledVal !== 'false',
     };
   };
   const waRaw = src.whatsapp;
   const waDigits = normalizeWhatsappDigits(waRaw?.number || '');
+  const waEnabledVal = waRaw?.enabled as unknown;
   return {
     instagram: normalizeLink('instagram'),
     facebook: normalizeLink('facebook'),
@@ -152,7 +167,7 @@ export function normalizeSocialMediaSettings(
     tiktok: normalizeLink('tiktok'),
     whatsapp: {
       number: waDigits,
-      enabled: Boolean(waRaw?.enabled),
+      enabled: waEnabledVal === true || waEnabledVal === 'true',
       label: String(waRaw?.label || DEFAULT_SOCIAL_MEDIA_SETTINGS.whatsapp.label || 'Admin / Humas').trim(),
       defaultMessage: String(
         waRaw?.defaultMessage || DEFAULT_SOCIAL_MEDIA_SETTINGS.whatsapp.defaultMessage || ''

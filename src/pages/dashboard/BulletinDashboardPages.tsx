@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Star,
   Trash2,
   Upload,
   X,
@@ -122,6 +123,7 @@ export function ArticlesManagerPage() {
   const [mediaKind, setMediaKind] = useState<'photo' | 'video'>('photo');
   const [mediaFileName, setMediaFileName] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
+  const [togglingFeaturedId, setTogglingFeaturedId] = useState<string | null>(null);
   const articlePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const articleVideoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -139,6 +141,7 @@ export function ArticlesManagerPage() {
     metaDescription: '',
     status: 'Draft' as ArticleStatus,
     catatanEditor: '',
+    featured: false,
   });
 
   const loadData = async () => {
@@ -175,6 +178,7 @@ export function ArticlesManagerPage() {
       metaDescription: '',
       status: canApprove ? 'Published' : 'Menunggu persetujuan',
       catatanEditor: '',
+      featured: false,
     });
     setModalOpen(true);
   };
@@ -199,6 +203,7 @@ export function ArticlesManagerPage() {
       metaDescription: art.metaDescription || '',
       status: art.status || 'Draft',
       catatanEditor: art.catatanEditor || '',
+      featured: Boolean(art.featured),
     });
     setModalOpen(true);
   };
@@ -288,6 +293,7 @@ export function ArticlesManagerPage() {
       slug: form.slug || generateSlug(form.judul),
       metaTitle: form.metaTitle || form.judul,
       metaDescription: form.metaDescription || form.subjudul,
+      featured: canApprove ? Boolean(form.featured) : false,
       tagIds: [],
       penulisId: session?.user.id || 'USR-001',
     };
@@ -301,6 +307,32 @@ export function ArticlesManagerPage() {
       await loadData();
     } else {
       showToast(res.error || 'Gagal menyimpan berita.', 'error');
+    }
+  };
+
+  const handleToggleFeatured = async (art: Article) => {
+    if (!canApprove || togglingFeaturedId) return;
+    const nextFeatured = !Boolean(art.featured);
+    setTogglingFeaturedId(art.id);
+    try {
+      const res = await adapter.updateArticle(art.id, { featured: nextFeatured });
+      if (res.success) {
+        if (nextFeatured) {
+          showToast(
+            art.status === 'Published'
+              ? `"${art.judul}" dipin sebagai ★ Berita Utama.`
+              : `"${art.judul}" ditandai ★ Featured (tampil sebagai Berita Utama setelah Published).`,
+            'success'
+          );
+        } else {
+          showToast(`Pin ★ Berita Utama pada "${art.judul}" dilepas.`, 'info');
+        }
+        await loadData();
+      } else {
+        showToast(res.error || 'Gagal memperbarui status Berita Utama.', 'error');
+      }
+    } finally {
+      setTogglingFeaturedId(null);
     }
   };
 
@@ -332,14 +364,18 @@ export function ArticlesManagerPage() {
     });
   };
 
-  const filtered = articles.filter((a) => {
-    if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      return a.judul.toLowerCase().includes(q) || a.penulisNama.toLowerCase().includes(q);
-    }
-    return true;
-  });
+  const activeFeaturedArticle = articles.find((a) => a.featured && a.status === 'Published');
+
+  const filtered = articles
+    .filter((a) => {
+      if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        return a.judul.toLowerCase().includes(q) || a.penulisNama.toLowerCase().includes(q);
+      }
+      return true;
+    })
+    .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
 
   return (
     <div className="space-y-6">
@@ -389,6 +425,25 @@ export function ArticlesManagerPage() {
         </div>
       </div>
 
+      {canApprove && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200">
+            <Star className="w-4 h-4 text-amber-500 fill-amber-500 shrink-0" />
+            {activeFeaturedArticle ? (
+              <span>
+                <strong>Berita Utama (★ Featured) aktif:</strong>{' '}
+                <span className="font-semibold text-[#0F294A] dark:text-white">{activeFeaturedArticle.judul}</span>
+              </span>
+            ) : (
+              <span>
+                Belum ada berita berstatus <strong>Published</strong> yang dipin. Klik ikon{' '}
+                <strong>★</strong> pada baris berita untuk menjadikannya Berita Utama di halaman depan.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
         <table className="w-full text-sm text-left">
@@ -404,10 +459,30 @@ export function ArticlesManagerPage() {
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {filtered.map((art) => (
-              <tr key={art.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <tr
+                key={art.id}
+                className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
+                  art.featured ? 'bg-amber-50/40 dark:bg-amber-950/10' : ''
+                }`}
+              >
                 <td className="px-4 py-3 max-w-xs">
-                  <p className="font-semibold text-slate-900 dark:text-white line-clamp-1">{art.judul}</p>
-                  <p className="text-xs text-slate-500">{art.tipe}</p>
+                  <div className="flex items-center gap-1.5">
+                    {art.featured && (
+                      <Star
+                        aria-label="Berita Utama"
+                        className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0"
+                      />
+                    )}
+                    <p className="font-semibold text-slate-900 dark:text-white line-clamp-1">{art.judul}</p>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {art.tipe}
+                    {art.featured && (
+                      <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                        · ★ Featured
+                      </span>
+                    )}
+                  </p>
                 </td>
                 <td className="px-4 py-3 text-xs">{art.penulisNama}</td>
                 <td className="px-4 py-3 text-xs tabular-nums">{formatTanggalId(art.tanggalPublikasi)}</td>
@@ -427,6 +502,30 @@ export function ArticlesManagerPage() {
                 <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">{art.views}</td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
+                    {canApprove && (
+                      <button
+                        type="button"
+                        disabled={togglingFeaturedId === art.id}
+                        onClick={() => handleToggleFeatured(art)}
+                        title={
+                          art.featured
+                            ? 'Lepas Pin Berita Utama (★ Featured)'
+                            : 'Pin sebagai Berita Utama (★ Featured)'
+                        }
+                        aria-label={
+                          art.featured
+                            ? `Lepas Pin Berita Utama ${art.judul}`
+                            : `Pin ${art.judul} sebagai Berita Utama`
+                        }
+                        className={`p-1.5 rounded transition-colors ${
+                          art.featured
+                            ? 'bg-amber-100 text-amber-600 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-400'
+                            : 'text-slate-400 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-slate-800'
+                        } disabled:opacity-50`}
+                      >
+                        <Star className={`w-4 h-4 ${art.featured ? 'fill-current' : ''}`} />
+                      </button>
+                    )}
                     {art.status === 'Published' && (
                       <Link
                         to={`/berita/${art.slug}`}
@@ -749,6 +848,27 @@ export function ArticlesManagerPage() {
                     {canApprove && <option value="Archived">Archived</option>}
                   </select>
                 </div>
+                {canApprove && (
+                  <div className="sm:col-span-2">
+                    <label className="flex items-start gap-3 p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.featured)}
+                        onChange={(e) => setForm({ ...form, featured: e.target.checked })}
+                        className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                      />
+                      <div className="space-y-0.5">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                          Pin sebagai Berita Utama (★ Featured)
+                        </span>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Berita yang dipin dan berstatus <strong>Published</strong> otomatis tampil sebagai Berita Utama di Beranda dan diprioritaskan di halaman Buletin.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div>

@@ -11,6 +11,7 @@ import {
   MessageSquare,
   PlayCircle,
   Search,
+  Star,
   X,
 } from 'lucide-react';
 import { SafeImage, SafeMedia } from '../../components/common/SafeImage';
@@ -73,8 +74,12 @@ export function ArticleListPage({
     return true;
   });
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
-  const paginated = filtered.slice((page - 1) * perPage, page * perPage);
+  const sortedFiltered = [...filtered].sort(
+    (a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured))
+  );
+
+  const totalPages = Math.max(1, Math.ceil(sortedFiltered.length / perPage));
+  const paginated = sortedFiltered.slice((page - 1) * perPage, page * perPage);
   const getCatName = (id: string) => categories.find((c) => c.id === id)?.nama || 'Umum';
 
   return (
@@ -186,8 +191,16 @@ export function ArticleListPage({
               </Link>
               <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
                 <div className="space-y-2">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {getCatName(art.categoryId)} · {art.tipe} · {formatTanggalId(art.tanggalPublikasi)}
+                  <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                    {art.featured && (
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                        <Star className="w-3 h-3 fill-current" />
+                        Berita Utama ·
+                      </span>
+                    )}
+                    <span>
+                      {getCatName(art.categoryId)} · {art.tipe} · {formatTanggalId(art.tanggalPublikasi)}
+                    </span>
                   </p>
                   <Link to={`/berita/${art.slug}`}>
                     <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white hover:text-[#2563EB] line-clamp-2">
