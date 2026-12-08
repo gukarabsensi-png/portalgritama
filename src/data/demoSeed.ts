@@ -127,6 +127,18 @@ export const INITIAL_DEMO_DATABASE: PortalDatabase = {
     bkkContactWhatsapp: '6281220004455',
     tracerActivePeriod: 'Periode 2026 Semester Ganjil',
     tracerAllowEdit: true,
+    socialMedia: {
+      instagram: { url: 'https://instagram.com/smknbaktinusantara', enabled: true },
+      facebook: { url: 'https://facebook.com/smknbaktinusantara', enabled: true },
+      youtube: { url: 'https://youtube.com/@smknbaktinusantara', enabled: true },
+      tiktok: { url: '', enabled: true },
+      whatsapp: {
+        number: '6281220004455',
+        enabled: true,
+        label: 'Humas & Layanan Sekolah',
+        defaultMessage: 'Halo Admin/Humas SMK Negeri Bakti Nusantara, saya ingin menanyakan informasi sekolah dan BKK.',
+      },
+    },
   },
   roles: [
     {

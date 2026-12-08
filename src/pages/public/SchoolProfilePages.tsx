@@ -3,6 +3,11 @@ import { Link } from 'react-router-dom';
 import { Building2, Globe, Mail, MapPin, Phone, Send } from 'lucide-react';
 import { SafeImage } from '../../components/common/SafeImage';
 import { SchoolLogoMark } from '../../components/common/SchoolLogoMark';
+import {
+  getActiveSocialLinks,
+  getActiveWhatsappContact,
+  SocialMediaIconBar,
+} from '../../components/common/SocialMediaLinks';
 import { GENERATED_MEDIA_PATHS } from '../../config/appConfig';
 import { usePortal } from '../../context/PortalContext';
 
@@ -160,6 +165,19 @@ export function ContactPage() {
                 </p>
               </div>
             </div>
+            {(getActiveSocialLinks(schoolSettings.socialMedia).length > 0 ||
+              Boolean(getActiveWhatsappContact(schoolSettings.socialMedia))) && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Media Sosial &amp; WhatsApp Resmi
+                </p>
+                <SocialMediaIconBar
+                  socialMedia={schoolSettings.socialMedia}
+                  variant="card"
+                  includeWhatsapp
+                />
+              </div>
+            )}
           </div>
         </div>
 

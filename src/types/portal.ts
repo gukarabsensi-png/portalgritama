@@ -76,6 +76,32 @@ export interface UserRoleAssignment extends BaseRecord {
   roleCode: UserRoleCode;
 }
 
+export type SocialPlatformKey =
+  | 'instagram'
+  | 'facebook'
+  | 'youtube'
+  | 'tiktok';
+
+export interface SocialMediaLinkConfig {
+  url: string;
+  enabled: boolean;
+}
+
+export interface WhatsAppContactConfig {
+  number: string;
+  enabled: boolean;
+  label?: string;
+  defaultMessage?: string;
+}
+
+export interface SocialMediaSettings {
+  instagram: SocialMediaLinkConfig;
+  facebook: SocialMediaLinkConfig;
+  youtube: SocialMediaLinkConfig;
+  tiktok: SocialMediaLinkConfig;
+  whatsapp: WhatsAppContactConfig;
+}
+
 // 4. SCHOOL_SETTINGS
 export interface SchoolSettings extends BaseRecord {
   namaSekolah: string;
@@ -102,6 +128,7 @@ export interface SchoolSettings extends BaseRecord {
   bkkContactWhatsapp: string;
   tracerActivePeriod: string;
   tracerAllowEdit: boolean;
+  socialMedia?: SocialMediaSettings;
 }
 
 // 5. ARTICLES

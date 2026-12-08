@@ -50,6 +50,7 @@ import {
   downloadAlumniListPdf,
   downloadTracerListPdf,
   exportToCsv,
+  parseCsvFile,
   parseCsvText,
 } from '../../utils/exportUtils';
 import {
@@ -1565,6 +1566,14 @@ export function AlumniAdminDataPage() {
   const [autoVerifyImport, setAutoVerifyImport] = useState(true);
   const [defaultImportPassword, setDefaultImportPassword] = useState('Alumni123!');
   const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+    currentBatch: number;
+    totalBatches: number;
+    inserted: number;
+    skipped: number;
+  } | null>(null);
 
   // Print / PDF Preview state
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
@@ -1986,9 +1995,8 @@ export function AlumniAdminDataPage() {
     showToast('Template CSV impor alumni berhasil diunduh.', 'info');
   };
 
-  const processCsvRawText = (text: string, sourceLabel: string) => {
+  const processParsedAlumniCsv = (headers: string[], rows: string[][], sourceLabel: string) => {
     setUploadError(null);
-    const { headers, rows } = parseCsvText(text);
     if (headers.length === 0 || rows.length === 0) {
       const msg = 'File/teks CSV kosong atau belum memiliki baris data di bawah header.';
       setUploadError(msg);
@@ -2132,12 +2140,17 @@ export function AlumniAdminDataPage() {
     setUploadPreview(preview);
   };
 
+  const processCsvRawText = (text: string, sourceLabel: string) => {
+    const { headers, rows } = parseCsvText(text);
+    processParsedAlumniCsv(headers, rows, sourceLabel);
+  };
+
   const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      const msg = 'Ukuran file CSV maksimal 5 MB.';
+    if (file.size > 15 * 1024 * 1024) {
+      const msg = 'Ukuran file CSV maksimal 15 MB.';
       setUploadError(msg);
       showToast(msg, 'error');
       inputEl.value = '';
@@ -2145,8 +2158,8 @@ export function AlumniAdminDataPage() {
     }
 
     try {
-      const text = await readFileAsText(file);
-      processCsvRawText(text, file.name);
+      const { headers, rows } = await parseCsvFile(file);
+      processParsedAlumniCsv(headers, rows, file.name);
     } catch {
       const msg = 'Gagal membaca file CSV. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.';
       setUploadError(msg);
@@ -2167,26 +2180,74 @@ export function AlumniAdminDataPage() {
       return;
     }
 
+    const CHUNK_SIZE = 500;
+    const totalRows = validRows.length;
+    const totalBatches = Math.ceil(totalRows / CHUNK_SIZE);
+    let totalInserted = 0;
+    let totalSkipped = 0;
+
+    setUploadError(null);
     setIsImporting(true);
+    setImportProgress({
+      processed: 0,
+      total: totalRows,
+      currentBatch: 1,
+      totalBatches,
+      inserted: 0,
+      skipped: 0,
+    });
+
     try {
-      const res = await adapter.bulkImportAlumni(validRows, {
-        autoVerify: autoVerifyImport,
-        defaultPassword: defaultImportPassword.trim(),
-      });
-      if (res.success && res.data) {
-        showToast(
-          res.message || `Berhasil mengimpor ${res.data.insertedCount} data alumni.`,
-          'success'
-        );
-        setUploadModalOpen(false);
-        setUploadPreview([]);
-        setUploadFileName('');
-        await load();
-      } else {
-        showToast(res.error || 'Gagal mengimpor data alumni.', 'error');
+      for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+        const start = batchIdx * CHUNK_SIZE;
+        const chunk = validRows.slice(start, start + CHUNK_SIZE);
+        setImportProgress({
+          processed: start,
+          total: totalRows,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          inserted: totalInserted,
+          skipped: totalSkipped,
+        });
+
+        const res = await adapter.bulkImportAlumni(chunk, {
+          autoVerify: autoVerifyImport,
+          defaultPassword: defaultImportPassword.trim(),
+        });
+
+        if (!res.success || !res.data) {
+          const errMsg = `Batch ${batchIdx + 1}/${totalBatches} gagal: ${res.error || 'Gagal mengimpor data alumni.'}${
+            totalInserted > 0 ? ` (${totalInserted} data pada batch sebelumnya sudah tersimpan.)` : ''
+          }`;
+          setUploadError(errMsg);
+          showToast(errMsg, 'error');
+          if (totalInserted > 0) await load();
+          return;
+        }
+
+        totalInserted += res.data.insertedCount;
+        totalSkipped += res.data.skippedCount;
+        setImportProgress({
+          processed: Math.min(start + chunk.length, totalRows),
+          total: totalRows,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          inserted: totalInserted,
+          skipped: totalSkipped,
+        });
       }
+
+      showToast(
+        `Berhasil mengimpor ${totalInserted} data alumni${totalSkipped > 0 ? ` (${totalSkipped} dilewati)` : ''} dalam ${totalBatches} batch.`,
+        'success'
+      );
+      setUploadModalOpen(false);
+      setUploadPreview([]);
+      setUploadFileName('');
+      await load();
     } finally {
       setIsImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -2927,7 +2988,13 @@ export function AlumniAdminDataPage() {
                   Impor data lulusan beserta akun login alumni dari file CSV (mendukung pemisah koma maupun titik koma Excel).
                 </p>
               </div>
-              <button type="button" onClick={() => setUploadModalOpen(false)} aria-label="Tutup modal upload">
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => setUploadModalOpen(false)}
+                aria-label="Tutup modal upload"
+                className="disabled:opacity-40"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2941,9 +3008,15 @@ export function AlumniAdminDataPage() {
                   e.preventDefault();
                   const dropped = e.dataTransfer.files?.[0];
                   if (!dropped) return;
+                  if (dropped.size > 15 * 1024 * 1024) {
+                    const msg = 'Ukuran file CSV maksimal 15 MB.';
+                    setUploadError(msg);
+                    showToast(msg, 'error');
+                    return;
+                  }
                   try {
-                    const text = await readFileAsText(dropped);
-                    processCsvRawText(text, dropped.name);
+                    const { headers, rows } = await parseCsvFile(dropped);
+                    processParsedAlumniCsv(headers, rows, dropped.name);
                   } catch {
                     setUploadError('Gagal membaca file yang dilepas.');
                   }
@@ -3120,13 +3193,46 @@ export function AlumniAdminDataPage() {
                   </div>
                 </div>
               )}
+              {importProgress && (
+                <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#0F294A] dark:text-blue-200">
+                      Mengirim Batch {importProgress.currentBatch} dari {importProgress.totalBatches} (maks. 500 baris/batch)...
+                    </span>
+                    <span className="font-mono font-bold text-[#2563EB] dark:text-blue-300">
+                      {importProgress.processed} / {importProgress.total} baris (
+                      {importProgress.total > 0
+                        ? Math.round((importProgress.processed / importProgress.total) * 100)
+                        : 0}
+                      %)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#2563EB] transition-all duration-300"
+                      style={{
+                        width: `${
+                          importProgress.total > 0
+                            ? Math.round((importProgress.processed / importProgress.total) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Tersimpan: <strong>{importProgress.inserted}</strong> · Dilewati:{' '}
+                    <strong>{importProgress.skipped}</strong>
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900">
               <button
                 type="button"
+                disabled={isImporting}
                 onClick={() => setUploadModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700"
+                className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-50"
               >
                 Batal
               </button>
@@ -3137,7 +3243,9 @@ export function AlumniAdminDataPage() {
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-lg bg-[#15803D] text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
-                {isImporting
+                {isImporting && importProgress
+                  ? `Mengimpor Batch ${importProgress.currentBatch}/${importProgress.totalBatches}...`
+                  : isImporting
                   ? 'Mengimpor...'
                   : `Impor ${uploadPreview.filter((p) => !p.error).length} Data Valid`}
               </button>
@@ -3347,6 +3455,15 @@ export function TracerStudyManagerPage() {
   const [autoCreateMissingAlumni, setAutoCreateMissingAlumni] = useState(true);
   const [defaultImportPassword, setDefaultImportPassword] = useState('Alumni123!');
   const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+    currentBatch: number;
+    totalBatches: number;
+    inserted: number;
+    updated: number;
+    skipped: number;
+  } | null>(null);
   const tracerCsvInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState({
@@ -3787,9 +3904,8 @@ export function TracerStudyManagerPage() {
     showToast('Template CSV Tracer Study berhasil diunduh.', 'info');
   };
 
-  const processTracerCsvRawText = (text: string, sourceLabel: string) => {
+  const processParsedTracerCsv = (headers: string[], rows: string[][], sourceLabel: string) => {
     setUploadError(null);
-    const { headers, rows } = parseCsvText(text);
     if (headers.length === 0 || rows.length === 0) {
       const msg = 'File/teks CSV kosong atau belum memiliki baris data di bawah header.';
       setUploadError(msg);
@@ -3950,12 +4066,17 @@ export function TracerStudyManagerPage() {
     setUploadPreview(preview);
   };
 
+  const processTracerCsvRawText = (text: string, sourceLabel: string) => {
+    const { headers, rows } = parseCsvText(text);
+    processParsedTracerCsv(headers, rows, sourceLabel);
+  };
+
   const handleTracerCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      const msg = 'Ukuran file CSV maksimal 5 MB.';
+    if (file.size > 15 * 1024 * 1024) {
+      const msg = 'Ukuran file CSV maksimal 15 MB.';
       setUploadError(msg);
       showToast(msg, 'error');
       inputEl.value = '';
@@ -3963,8 +4084,8 @@ export function TracerStudyManagerPage() {
     }
 
     try {
-      const text = await readFileAsText(file);
-      processTracerCsvRawText(text, file.name);
+      const { headers, rows } = await parseCsvFile(file);
+      processParsedTracerCsv(headers, rows, file.name);
     } catch {
       const msg = 'Gagal membaca file CSV. Pastikan file berformat .csv atau gunakan fitur Tempel CSV.';
       setUploadError(msg);
@@ -3993,27 +4114,83 @@ export function TracerStudyManagerPage() {
       return;
     }
 
+    const CHUNK_SIZE = 500;
+    const totalRows = validRows.length;
+    const totalBatches = Math.ceil(totalRows / CHUNK_SIZE);
+    let totalInsertedTracer = 0;
+    let totalUpdatedTracer = 0;
+    let totalCreatedAlumni = 0;
+    let totalSkipped = 0;
+
+    setUploadError(null);
     setIsImporting(true);
+    setImportProgress({
+      processed: 0,
+      total: totalRows,
+      currentBatch: 1,
+      totalBatches,
+      inserted: 0,
+      updated: 0,
+      skipped: 0,
+    });
+
     try {
-      const res = await adapter.bulkImportTracerStudy(validRows, {
-        defaultPeriode: defaultPeriodeImport.trim() || schoolSettings.tracerActivePeriod,
-        autoCreateMissingAlumni,
-        defaultPassword: defaultImportPassword.trim(),
-      });
-      if (res.success && res.data) {
-        showToast(
-          res.message || 'Data Tracer Study berhasil diimpor & terintegrasi ke Data Alumni Terpadu.',
-          'success'
-        );
-        setUploadModalOpen(false);
-        setUploadPreview([]);
-        setUploadFileName('');
-        await load();
-      } else {
-        showToast(res.error || 'Gagal mengimpor data Tracer Study.', 'error');
+      for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+        const start = batchIdx * CHUNK_SIZE;
+        const chunk = validRows.slice(start, start + CHUNK_SIZE);
+        setImportProgress({
+          processed: start,
+          total: totalRows,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          inserted: totalInsertedTracer,
+          updated: totalUpdatedTracer,
+          skipped: totalSkipped,
+        });
+
+        const res = await adapter.bulkImportTracerStudy(chunk, {
+          defaultPeriode: defaultPeriodeImport.trim() || schoolSettings.tracerActivePeriod,
+          autoCreateMissingAlumni,
+          defaultPassword: defaultImportPassword.trim(),
+        });
+
+        if (!res.success || !res.data) {
+          const savedSoFar = totalInsertedTracer + totalUpdatedTracer;
+          const errMsg = `Batch ${batchIdx + 1}/${totalBatches} gagal: ${res.error || 'Gagal mengimpor data Tracer Study.'}${
+            savedSoFar > 0 ? ` (${savedSoFar} data pada batch sebelumnya sudah tersimpan.)` : ''
+          }`;
+          setUploadError(errMsg);
+          showToast(errMsg, 'error');
+          if (savedSoFar > 0) await load();
+          return;
+        }
+
+        totalInsertedTracer += res.data.insertedTracerCount;
+        totalUpdatedTracer += res.data.updatedTracerCount;
+        totalCreatedAlumni += res.data.createdAlumniCount;
+        totalSkipped += res.data.skippedCount;
+        setImportProgress({
+          processed: Math.min(start + chunk.length, totalRows),
+          total: totalRows,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          inserted: totalInsertedTracer,
+          updated: totalUpdatedTracer,
+          skipped: totalSkipped,
+        });
       }
+
+      showToast(
+        `${totalInsertedTracer + totalUpdatedTracer} data Tracer Study berhasil diimpor (${totalCreatedAlumni} alumni baru dibuat) dalam ${totalBatches} batch.`,
+        'success'
+      );
+      setUploadModalOpen(false);
+      setUploadPreview([]);
+      setUploadFileName('');
+      await load();
     } finally {
       setIsImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -4679,8 +4856,10 @@ export function TracerStudyManagerPage() {
               </div>
               <button
                 type="button"
+                disabled={isImporting}
                 onClick={() => setUploadModalOpen(false)}
                 aria-label="Tutup modal upload tracer study"
+                className="disabled:opacity-40"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -4695,9 +4874,15 @@ export function TracerStudyManagerPage() {
                   e.preventDefault();
                   const dropped = e.dataTransfer.files?.[0];
                   if (!dropped) return;
+                  if (dropped.size > 15 * 1024 * 1024) {
+                    const msg = 'Ukuran file CSV maksimal 15 MB.';
+                    setUploadError(msg);
+                    showToast(msg, 'error');
+                    return;
+                  }
                   try {
-                    const text = await readFileAsText(dropped);
-                    processTracerCsvRawText(text, dropped.name);
+                    const { headers, rows } = await parseCsvFile(dropped);
+                    processParsedTracerCsv(headers, rows, dropped.name);
                   } catch {
                     setUploadError('Gagal membaca file yang dilepas.');
                   }
@@ -4917,13 +5102,47 @@ export function TracerStudyManagerPage() {
                   </div>
                 </div>
               )}
+              {importProgress && (
+                <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#0F294A] dark:text-blue-200">
+                      Mengirim Batch {importProgress.currentBatch} dari {importProgress.totalBatches} (maks. 500 baris/batch)...
+                    </span>
+                    <span className="font-mono font-bold text-[#2563EB] dark:text-blue-300">
+                      {importProgress.processed} / {importProgress.total} baris (
+                      {importProgress.total > 0
+                        ? Math.round((importProgress.processed / importProgress.total) * 100)
+                        : 0}
+                      %)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#2563EB] transition-all duration-300"
+                      style={{
+                        width: `${
+                          importProgress.total > 0
+                            ? Math.round((importProgress.processed / importProgress.total) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Baru: <strong>{importProgress.inserted}</strong> · Diperbarui:{' '}
+                    <strong>{importProgress.updated}</strong> · Dilewati:{' '}
+                    <strong>{importProgress.skipped}</strong>
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900">
               <button
                 type="button"
+                disabled={isImporting}
                 onClick={() => setUploadModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700"
+                className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-50"
               >
                 Batal
               </button>
@@ -4937,7 +5156,9 @@ export function TracerStudyManagerPage() {
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-lg bg-[#15803D] text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
-                {isImporting
+                {isImporting && importProgress
+                  ? `Mengimpor Batch ${importProgress.currentBatch}/${importProgress.totalBatches}...`
+                  : isImporting
                   ? 'Mengimpor & Menyinkronkan...'
                   : `Impor & Integrasikan ${uploadPreview.filter((p) => !getTracerPreviewError(p)).length} Data`}
               </button>

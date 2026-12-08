@@ -4,6 +4,12 @@ import { ChevronDown, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { APP_CONFIG } from '../../config/appConfig';
 import { usePortal } from '../../context/PortalContext';
 import { SchoolLogoMark } from '../common/SchoolLogoMark';
+import {
+  FloatingWhatsAppButton,
+  getActiveSocialLinks,
+  getActiveWhatsappContact,
+  SocialMediaIconBar,
+} from '../common/SocialMediaLinks';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
@@ -44,8 +50,32 @@ export function PublicLayout({ children }: PublicLayoutProps) {
     navigate(`/berita?q=${encodeURIComponent(q)}`);
   };
 
+  const hasAnyTopbarSocial =
+    getActiveSocialLinks(schoolSettings.socialMedia).length > 0 ||
+    Boolean(getActiveWhatsappContact(schoolSettings.socialMedia));
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-slate-950 text-[#0F172A] dark:text-slate-100">
+      {hasAnyTopbarSocial && (
+        <div className="bg-[#0F294A] text-slate-200 border-b border-white/10 no-print">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-4 text-xs">
+            <div className="hidden sm:flex items-center gap-3 text-slate-300 truncate">
+              <span className="truncate">{schoolSettings.email}</span>
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">{schoolSettings.telepon}</span>
+            </div>
+            <div className="flex items-center gap-2 ml-auto">
+              <span className="text-[11px] text-slate-300 hidden md:inline">Kanal Resmi:</span>
+              <SocialMediaIconBar
+                socialMedia={schoolSettings.socialMedia}
+                variant="topbar"
+                includeWhatsapp
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -338,6 +368,18 @@ export function PublicLayout({ children }: PublicLayoutProps) {
                 Email: {schoolSettings.email} · Telp: {schoolSettings.telepon}
               </p>
             </div>
+            {hasAnyTopbarSocial && (
+              <div className="pt-3 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Media Sosial Resmi
+                </p>
+                <SocialMediaIconBar
+                  socialMedia={schoolSettings.socialMedia}
+                  variant="footer"
+                  includeWhatsapp
+                />
+              </div>
+            )}
           </div>
 
           <div>
@@ -368,11 +410,13 @@ export function PublicLayout({ children }: PublicLayoutProps) {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-300">
             <p>© {new Date().getFullYear()} {schoolSettings.namaSekolah}. Portal Informasi Sekolah Terpadu.</p>
             <p>
-              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi GritamaTech'}
+              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi (Google Apps Script)'}
             </p>
           </div>
         </div>
       </footer>
+
+      <FloatingWhatsAppButton socialMedia={schoolSettings.socialMedia} />
     </div>
   );
 }

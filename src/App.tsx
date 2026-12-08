@@ -31,7 +31,7 @@ import {
   UsersManagerPage,
 } from './pages/dashboard/SystemAdminPages';
 import { AlumniPublicPage } from './pages/public/AlumniPublicPage';
-import { BkkPublicOverviewPage, JobListingsPage } from './pages/public/BkkPublicPages';
+import { BkkPublicOverviewPage, JobDetailPage, JobListingsPage } from './pages/public/BkkPublicPages';
 import {
   AnnouncementsPage,
   ArticleDetailPage,
@@ -93,6 +93,7 @@ function AppRoutes() {
       <Route path="/galeri" element={<PublicLayout><GalleryPage /></PublicLayout>} />
       <Route path="/bkk" element={<PublicLayout><BkkPublicOverviewPage /></PublicLayout>} />
       <Route path="/lowongan" element={<PublicLayout><JobListingsPage /></PublicLayout>} />
+      <Route path="/lowongan/:id" element={<PublicLayout><JobDetailPage /></PublicLayout>} />
       <Route path="/alumni" element={<PublicLayout><AlumniPublicPage /></PublicLayout>} />
       <Route path="/profil-sekolah" element={<PublicLayout><SchoolProfilePage /></PublicLayout>} />
       <Route path="/kontak" element={<PublicLayout><ContactPage /></PublicLayout>} />

@@ -48,22 +48,40 @@ export function HomePage() {
     let active = true;
     async function load() {
       setLoading(true);
-      const [artRes, catRes, annRes, jobRes, cmpRes, evtRes, statRes] = await Promise.all([
-        adapter.getArticles(true),
-        adapter.getCategories(),
-        adapter.getAnnouncements(true),
-        adapter.getJobVacancies(true),
-        adapter.getCompanies(),
-        adapter.getCareerEvents(),
+      const [snapRes, statRes] = await Promise.all([
+        adapter.getDashboardSnapshot(),
         adapter.getTracerStatistics(),
       ]);
       if (!active) return;
-      if (artRes.success && artRes.data) setArticles(artRes.data);
-      if (catRes.success && catRes.data) setCategories(catRes.data);
-      if (annRes.success && annRes.data) setAnnouncements(annRes.data);
-      if (jobRes.success && jobRes.data) setJobs(jobRes.data);
-      if (cmpRes.success && cmpRes.data) setCompanies(cmpRes.data);
-      if (evtRes.success && evtRes.data) setEvents(evtRes.data);
+      if (snapRes.success && snapRes.data) {
+        const snap = snapRes.data;
+        setArticles(
+          snap.articles
+            .filter((a) => a.status === 'Published')
+            .sort((a, b) =>
+              String(b.tanggalPublikasi || b.createdAt || '').localeCompare(
+                String(a.tanggalPublikasi || a.createdAt || '')
+              )
+            )
+        );
+        setCategories(snap.categories);
+        setAnnouncements(
+          snap.announcements
+            .filter((a) => a.status === 'Published')
+            .sort((a, b) =>
+              String(b.createdAt || b.tanggalMulai || '').localeCompare(
+                String(a.createdAt || a.tanggalMulai || '')
+              )
+            )
+        );
+        setJobs(
+          snap.jobVacancies.filter(
+            (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+          )
+        );
+        setCompanies(snap.companies);
+        setEvents(snap.careerEvents);
+      }
       if (statRes.success && statRes.data) setStats(statRes.data);
       setLoading(false);
     }

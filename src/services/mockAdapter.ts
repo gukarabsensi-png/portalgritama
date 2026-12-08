@@ -35,10 +35,13 @@ import {
   generateSlug,
   hashPassword,
   isJobDeadlinePassed,
+  normalizeSocialMediaSettings,
   ROLE_LABELS,
   sanitizeRichHtml,
   sanitizeUrl,
   sortJobsByClosingDate,
+  validateSocialUrl,
+  validateWhatsappNumber,
 } from '../utils/security';
 import {
   AdminAlumniUpsertPayload,
@@ -452,13 +455,32 @@ export class MockDataAdapter implements PortalDataAdapter {
 
   async getSchoolSettings(): Promise<ApiResponse<SchoolSettings>> {
     await this.ensureInitialized();
-    return { success: true, data: structuredClone(this.db.schoolSettings) };
+    const current = structuredClone(this.db.schoolSettings);
+    current.socialMedia = normalizeSocialMediaSettings(current.socialMedia);
+    return { success: true, data: current };
   }
 
   async updateSchoolSettings(payload: Partial<SchoolSettings>): Promise<ApiResponse<SchoolSettings>> {
     await this.ensureInitialized();
     try {
       this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      let nextSocial = this.db.schoolSettings.socialMedia;
+      if (payload.socialMedia !== undefined) {
+        const platforms: Array<{ key: 'instagram' | 'facebook' | 'youtube' | 'tiktok'; label: string }> = [
+          { key: 'instagram', label: 'Instagram' },
+          { key: 'facebook', label: 'Facebook' },
+          { key: 'youtube', label: 'YouTube' },
+          { key: 'tiktok', label: 'TikTok' },
+        ];
+        for (const p of platforms) {
+          const check = validateSocialUrl(payload.socialMedia[p.key]?.url || '', p.label);
+          if (!check.valid) throw new Error(check.error);
+        }
+        const waCheck = validateWhatsappNumber(payload.socialMedia.whatsapp?.number || '');
+        if (!waCheck.valid) throw new Error(waCheck.error);
+        nextSocial = normalizeSocialMediaSettings(payload.socialMedia);
+      }
+
       this.db.schoolSettings = {
         ...this.db.schoolSettings,
         ...payload,
@@ -468,9 +490,10 @@ export class MockDataAdapter implements PortalDataAdapter {
           payload.kompetensiJurusan !== undefined
             ? Array.from(new Set(payload.kompetensiJurusan.map((j) => j.trim()).filter(Boolean)))
             : this.db.schoolSettings.kompetensiJurusan,
+        socialMedia: normalizeSocialMediaSettings(nextSocial),
         updatedAt: nowIso(),
       };
-      this.logActivity('UBAH_PENGATURAN_SEKOLAH', 'Pengaturan', 'Identitas atau konfigurasi sekolah diperbarui.');
+      this.logActivity('UBAH_PENGATURAN_SEKOLAH', 'Pengaturan', 'Identitas, media sosial, atau konfigurasi sekolah diperbarui.');
       this.persist();
       return { success: true, data: structuredClone(this.db.schoolSettings), message: 'Pengaturan sekolah berhasil disimpan.' };
     } catch (e) {

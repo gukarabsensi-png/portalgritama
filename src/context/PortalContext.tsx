@@ -1,8 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
+import { APP_CONFIG } from '../config/appConfig';
 import { INITIAL_DEMO_DATABASE } from '../data/demoSeed';
 import { getPortalAdapter } from '../services';
 import { AuthSession, SchoolSettings } from '../types/portal';
+import { DEFAULT_SOCIAL_MEDIA_SETTINGS, normalizeSocialMediaSettings } from '../utils/security';
+import { applyDefaultSchoolMeta } from '../utils/seo';
 
 interface ToastItem {
   id: string;
@@ -25,6 +28,7 @@ interface PortalContextValue {
   authReady: boolean;
   darkMode: boolean;
   toggleDarkMode: () => void;
+  applySchoolSettings: (next: SchoolSettings) => void;
   refreshSchoolSettings: () => Promise<void>;
   refreshSession: () => Promise<void>;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string; role?: string }>;
@@ -35,11 +39,19 @@ interface PortalContextValue {
 
 const PortalContext = createContext<PortalContextValue | null>(null);
 
+const INITIAL_SCHOOL_SETTINGS_BY_MODE: SchoolSettings =
+  APP_CONFIG.APP_MODE === 'PRODUCTION'
+    ? {
+        ...INITIAL_DEMO_DATABASE.schoolSettings,
+        socialMedia: normalizeSocialMediaSettings(DEFAULT_SOCIAL_MEDIA_SETTINGS),
+      }
+    : INITIAL_DEMO_DATABASE.schoolSettings;
+
 export function PortalProvider({ children }: { children: React.ReactNode }) {
   const adapter = getPortalAdapter();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [schoolSettings, setSchoolSettings] = useState<SchoolSettings>(INITIAL_DEMO_DATABASE.schoolSettings);
+  const [schoolSettings, setSchoolSettings] = useState<SchoolSettings>(INITIAL_SCHOOL_SETTINGS_BY_MODE);
   const [darkMode, setDarkMode] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
@@ -53,13 +65,21 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     }, 4200);
   }, []);
 
+  const applySchoolSettings = useCallback((next: SchoolSettings) => {
+    const normalized: SchoolSettings = {
+      ...next,
+      socialMedia: normalizeSocialMediaSettings(next.socialMedia),
+    };
+    setSchoolSettings(normalized);
+    applyDefaultSchoolMeta(normalized);
+  }, []);
+
   const refreshSchoolSettings = useCallback(async () => {
     const res = await adapter.getSchoolSettings();
     if (res.success && res.data) {
-      setSchoolSettings(res.data);
-      document.title = `${res.data.namaSekolah} — Portal Informasi Sekolah Terpadu`;
+      applySchoolSettings(res.data);
     }
-  }, [adapter]);
+  }, [adapter, applySchoolSettings]);
 
   const refreshSession = useCallback(async () => {
     const res = await adapter.getCurrentUser();
@@ -131,6 +151,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         authReady,
         darkMode,
         toggleDarkMode,
+        applySchoolSettings,
         refreshSchoolSettings,
         refreshSession,
         login,

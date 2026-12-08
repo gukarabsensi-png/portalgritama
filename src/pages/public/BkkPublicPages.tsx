@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   Award,
   Briefcase,
@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileCheck2,
   FileText,
   Lock,
@@ -18,8 +19,10 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { ShareButtons } from '../../components/common/ShareButtons';
 import { usePortal } from '../../context/PortalContext';
 import { Alumni, CareerEvent, Company, JobApplication, JobType, JobVacancy, RecruitmentSchedule } from '../../types/portal';
+import { applyDefaultSchoolMeta, updateDocumentMeta } from '../../utils/seo';
 import {
   canViewSpecificCompanyContact,
   formatTanggalId,
@@ -212,8 +215,8 @@ export function BkkPublicOverviewPage() {
   );
 }
 
-export function JobListingsPage() {
-  const { adapter, session, showToast } = usePortal();
+export function JobListingsPage({ initialJobId }: { initialJobId?: string } = {}) {
+  const { adapter, session, schoolSettings, showToast } = usePortal();
   const [searchParams] = useSearchParams();
   const [jobs, setJobs] = useState<JobVacancy[]>([]);
   const [alumniProfile, setAlumniProfile] = useState<Alumni | null>(null);
@@ -238,7 +241,7 @@ export function JobListingsPage() {
     adapter.getJobVacancies(true).then((res) => {
       if (res.success && res.data) {
         setJobs(res.data);
-        const paramId = searchParams.get('job');
+        const paramId = initialJobId || searchParams.get('job');
         if (paramId) {
           const found = res.data.find((j) => j.id === paramId);
           if (found) setSelectedJob(found);
@@ -268,7 +271,43 @@ export function JobListingsPage() {
       setAlumniProfile(null);
       setMyApplications([]);
     }
-  }, [adapter, searchParams, session?.user.id, session?.user.role]);
+  }, [adapter, initialJobId, searchParams, session?.user.id, session?.user.role]);
+
+  useEffect(() => {
+    if (!selectedJob) return;
+    const jobUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}#/lowongan/${selectedJob.id}`
+        : '';
+    const desc = `${selectedJob.jenisPekerjaan} · ${selectedJob.lokasiKerja}. ${selectedJob.deskripsi}`.slice(0, 155);
+    updateDocumentMeta({
+      title: `Lowongan ${selectedJob.posisi} di ${selectedJob.namaPerusahaan} — ${schoolSettings.namaSekolah}`,
+      description: desc,
+      image: selectedJob.logoUrl || schoolSettings.bannerUrl,
+      url: jobUrl,
+      type: 'website',
+      siteName: schoolSettings.namaSekolah,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'JobPosting',
+        title: selectedJob.posisi,
+        description: selectedJob.deskripsi,
+        employmentType: selectedJob.jenisPekerjaan,
+        validThrough: selectedJob.batasAkhir,
+        hiringOrganization: {
+          '@type': 'Organization',
+          name: selectedJob.namaPerusahaan,
+        },
+        jobLocation: {
+          '@type': 'Place',
+          address: selectedJob.lokasiKerja,
+        },
+      },
+    });
+    return () => {
+      applyDefaultSchoolMeta(schoolSettings);
+    };
+  }, [selectedJob, schoolSettings]);
 
   // Sinkronkan otomatis seluruh data profil & berkas alumni setiap kali memilih lowongan
   useEffect(() => {
@@ -475,7 +514,12 @@ export function JobListingsPage() {
                     </span>
                   )}
                 </div>
-                <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">{job.posisi}</h2>
+                <Link
+                  to={`/lowongan/${job.id}`}
+                  className="block font-display font-bold text-lg text-slate-900 dark:text-white hover:text-[#15803D] transition-colors"
+                >
+                  {job.posisi}
+                </Link>
                 <p className="text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 text-slate-400" /> {job.namaPerusahaan} · {job.lokasiKerja}
                 </p>
@@ -513,7 +557,14 @@ export function JobListingsPage() {
       </div>
 
       {/* Job Detail & Application Modal */}
-      {selectedJob && (
+      {selectedJob && (() => {
+        const modalShareUrl =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}${window.location.pathname}#/lowongan/${selectedJob.id}`
+            : '';
+        const modalShareText = `Info Loker BKK SMK PGRI 1 Taman: ${selectedJob.posisi} di ${selectedJob.namaPerusahaan}. Cek syarat & cara melamar di: ${modalShareUrl}`;
+
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
           role="dialog"
@@ -535,7 +586,15 @@ export function JobListingsPage() {
                 <h3 className="font-display font-bold text-xl text-slate-900 dark:text-white mt-0.5">
                   {selectedJob.posisi}
                 </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-300">{selectedJob.namaPerusahaan}</p>
+                <div className="flex flex-wrap items-center gap-3 mt-0.5">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{selectedJob.namaPerusahaan}</p>
+                  <Link
+                    to={`/lowongan/${selectedJob.id}`}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Halaman Detail
+                  </Link>
+                </div>
               </div>
               <button
                 type="button"
@@ -566,6 +625,12 @@ export function JobListingsPage() {
                 Batas lamaran: {formatTanggalId(selectedJob.batasAkhir)}
               </p>
             </div>
+
+            <ShareButtons
+              url={modalShareUrl}
+              shareText={modalShareText}
+              heading="Bagikan Lowongan Ini"
+            />
 
             <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
               {selectedJobClosed ? (
@@ -826,7 +891,289 @@ export function JobListingsPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
+    </div>
+  );
+}
+
+export function JobDetailPage() {
+  const { id } = useParams();
+  const { adapter, session, schoolSettings, showToast } = usePortal();
+  const [job, setJob] = useState<JobVacancy | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [alumniProfile, setAlumniProfile] = useState<Alumni | null>(null);
+  const [myApplications, setMyApplications] = useState<JobApplication[]>([]);
+  const [coverLetter, setCoverLetter] = useState('');
+  const [cvFileName, setCvFileName] = useState('CV_Terbaru.pdf');
+  const [cvUrl, setCvUrl] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    adapter.getJobVacancies(true).then((res) => {
+      if (!active) return;
+      if (res.success && res.data) {
+        const found = res.data.find((j) => j.id === id);
+        if (!found) {
+          setNotFound(true);
+        } else {
+          setJob(found);
+          setNotFound(false);
+        }
+      } else {
+        setNotFound(true);
+      }
+    });
+    if (session?.user.role === 'ALUMNI') {
+      Promise.all([adapter.getAlumni(), adapter.getJobApplications()]).then(([alRes, appRes]) => {
+        if (!active) return;
+        const me = alRes.success && alRes.data ? alRes.data[0] : undefined;
+        setAlumniProfile(me || null);
+        if (me) {
+          setCvFileName(me.cvFileName || 'CV_Terbaru.pdf');
+          setCvUrl(me.cvUrl || '');
+        }
+        if (appRes.success && appRes.data) setMyApplications(appRes.data);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [adapter, id, session?.user.id, session?.user.role]);
+
+  useEffect(() => {
+    if (!job || !alumniProfile) return;
+    setCoverLetter(
+      `Saya ${alumniProfile.namaLengkap}, alumni jurusan ${alumniProfile.jurusan} lulusan tahun ${alumniProfile.tahunLulus}, berminat melamar posisi ${job.posisi} di ${job.namaPerusahaan}.`
+    );
+  }, [job?.id, alumniProfile]);
+
+  const shareUrl =
+    typeof window !== 'undefined' && job
+      ? `${window.location.origin}${window.location.pathname}#/lowongan/${job.id}`
+      : '';
+
+  useEffect(() => {
+    if (!job) return;
+    const desc = `${job.jenisPekerjaan} · ${job.lokasiKerja}. ${job.deskripsi}`.slice(0, 155);
+    updateDocumentMeta({
+      title: `Lowongan ${job.posisi} di ${job.namaPerusahaan} — ${schoolSettings.namaSekolah}`,
+      description: desc,
+      image: job.logoUrl || schoolSettings.bannerUrl,
+      url: shareUrl,
+      type: 'website',
+      siteName: schoolSettings.namaSekolah,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'JobPosting',
+        title: job.posisi,
+        description: job.deskripsi,
+        employmentType: job.jenisPekerjaan,
+        validThrough: job.batasAkhir,
+        hiringOrganization: {
+          '@type': 'Organization',
+          name: job.namaPerusahaan,
+        },
+        jobLocation: {
+          '@type': 'Place',
+          address: job.lokasiKerja,
+        },
+      },
+    });
+    return () => {
+      applyDefaultSchoolMeta(schoolSettings);
+    };
+  }, [job, schoolSettings, shareUrl]);
+
+  if (notFound) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-4">
+        <h1 className="font-display text-2xl font-bold">Lowongan Tidak Ditemukan</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Lowongan kerja mungkin sudah diarsipkan atau belum diverifikasi Admin BKK.
+        </p>
+        <Link to="/lowongan" className="inline-block px-4 py-2 rounded-lg bg-[#15803D] text-white text-sm font-semibold">
+          Lihat Semua Lowongan
+        </Link>
+      </div>
+    );
+  }
+
+  if (!job) {
+    return <div className="max-w-3xl mx-auto px-4 py-16 text-sm text-slate-500">Memuat detail lowongan...</div>;
+  }
+
+  const effectiveStatus = getEffectiveJobStatus(job);
+  const isClosed =
+    effectiveStatus === 'Closed' ||
+    effectiveStatus === 'Expired' ||
+    isJobDeadlinePassed(job.batasAkhir);
+  const existingApp = myApplications.find((app) => app.jobId === job.id);
+  const shareText = `Info Loker BKK SMK PGRI 1 Taman: ${job.posisi} di ${job.namaPerusahaan}. Cek syarat & cara melamar di: ${shareUrl}`;
+
+  const handleQuickApply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isClosed) return;
+    setSubmitting(true);
+    const res = await adapter.createJobApplication({
+      jobId: job.id,
+      suratLamaran: coverLetter,
+      cvFileName,
+      cvUrl: cvUrl || `#${cvFileName}`,
+      email: alumniProfile?.email || '',
+      nomorWhatsapp: alumniProfile?.nomorWhatsapp || '',
+      alamat: alumniProfile?.alamat || '',
+      keahlian: alumniProfile?.keahlian || [],
+      attachedCertificates: alumniProfile?.sertifikatList || [],
+    });
+    setSubmitting(false);
+    if (res.success) {
+      if (res.data) setMyApplications((prev) => [res.data!, ...prev]);
+      showToast(res.message || 'Lamaran berhasil diajukan.', 'success');
+    } else {
+      showToast(res.error || 'Gagal mengajukan lamaran.', 'error');
+    }
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+      <nav className="text-xs text-slate-500 flex items-center gap-2">
+        <Link to="/" className="hover:text-[#0F294A]">Beranda</Link>
+        <span>/</span>
+        <Link to="/bkk" className="hover:text-[#0F294A]">BKK</Link>
+        <span>/</span>
+        <Link to="/lowongan" className="hover:text-[#0F294A]">Lowongan Kerja</Link>
+        <span>/</span>
+        <span className="truncate max-w-[240px] text-slate-900 dark:text-white font-medium">{job.posisi}</span>
+      </nav>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
+        <header className="space-y-3 pb-6 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[#15803D]">
+              {job.jenisPekerjaan} · {job.kategoriNama}
+            </span>
+            {isClosed ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900 font-semibold">
+                <Lock className="w-3 h-3" /> Lowongan Ditutup
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900 font-semibold">
+                Dibuka
+              </span>
+            )}
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+            {job.posisi}
+          </h1>
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Building2 className="w-4 h-4 text-slate-400" /> {job.namaPerusahaan}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-slate-400" /> {job.lokasiKerja}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+              <Calendar className="w-4 h-4 text-slate-400" /> Batas akhir: {formatTanggalId(job.batasAkhir)}
+            </span>
+          </div>
+        </header>
+
+        <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+          <div>
+            <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white mb-1">
+              Deskripsi Pekerjaan
+            </h2>
+            <p>{job.deskripsi}</p>
+          </div>
+          <div>
+            <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white mb-1">
+              Kualifikasi
+            </h2>
+            <p>{job.kualifikasi}</p>
+          </div>
+          <div>
+            <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white mb-1">
+              Persyaratan Dokumen
+            </h2>
+            <p>{job.persyaratan}</p>
+          </div>
+          <p className="text-xs text-slate-500">
+            Jurusan yang dibutuhkan: <strong className="text-slate-800 dark:text-slate-200">{job.jurusanDibutuhkan.join(', ')}</strong>
+            {job.gajiOpsional ? ` · Kisaran Gaji: ${job.gajiOpsional}` : ''}
+          </p>
+        </div>
+
+        <ShareButtons
+          url={shareUrl}
+          shareText={shareText}
+          heading="Bagikan Info Lowongan Kerja Ini"
+        />
+
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+          {isClosed ? (
+            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>Pendaftaran lowongan kerja ini telah ditutup ({formatTanggalId(job.batasAkhir)}).</span>
+            </div>
+          ) : session?.user.role === 'ALUMNI' ? (
+            existingApp ? (
+              <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs text-slate-700 dark:text-slate-200">
+                  Anda sudah melamar lowongan ini · Status: <strong>{existingApp.statusSeleksi}</strong>
+                </p>
+                <Link
+                  to="/dashboard/lamaran"
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white text-center"
+                >
+                  Lihat Status Lamaran
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={handleQuickApply} className="space-y-3">
+                <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
+                  Lamar Cepat dengan Profil Alumni
+                </h3>
+                <textarea
+                  rows={3}
+                  required
+                  value={coverLetter}
+                  onChange={(e) => setCoverLetter(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Link
+                    to={`/lowongan?job=${job.id}`}
+                    className="text-xs font-semibold text-[#2563EB] hover:underline"
+                  >
+                    Atau sesuaikan berkas PDF lengkap →
+                  </Link>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#15803D] text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    {submitting ? 'Mengirim...' : 'Kirim Lamaran Sekarang'}
+                  </button>
+                </div>
+              </form>
+            )
+          ) : (
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-slate-600 dark:text-slate-300">
+                Masuk menggunakan akun <strong>Alumni Terverifikasi</strong> untuk melamar lowongan ini secara langsung.
+              </span>
+              <Link
+                to="/login"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white whitespace-nowrap text-center"
+              >
+                Masuk Sebagai Alumni
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

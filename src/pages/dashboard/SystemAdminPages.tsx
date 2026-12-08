@@ -23,12 +23,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ExternalLink, Share2 } from 'lucide-react';
 import { SchoolLogoMark } from '../../components/common/SchoolLogoMark';
+import { SocialPlatformIcon } from '../../components/common/SocialMediaLinks';
 import { APP_CONFIG, GENERATED_MEDIA_PATHS } from '../../config/appConfig';
 import { usePortal } from '../../context/PortalContext';
-import { ActivityLog, PortalDatabase, SchoolSettings, User, UserRoleCode } from '../../types/portal';
+import { ActivityLog, PortalDatabase, SchoolSettings, SocialMediaSettings, SocialPlatformKey, User, UserRoleCode } from '../../types/portal';
 import { downloadJsonFile } from '../../utils/exportUtils';
-import { formatTanggalId, ROLE_LABELS } from '../../utils/security';
+import {
+  formatTanggalId,
+  normalizeSocialMediaSettings,
+  ROLE_LABELS,
+  SOCIAL_PLATFORM_META,
+  validateSocialUrl,
+  validateWhatsappNumber,
+} from '../../utils/security';
 
 const ALL_ROLES: UserRoleCode[] = [
   'SUPER_ADMIN',
@@ -994,10 +1003,11 @@ const normalizeSchoolSettingsForm = (s: SchoolSettings): SchoolSettings => ({
   pengelolaBuletin: s.pengelolaBuletin || '',
   tracerActivePeriod: s.tracerActivePeriod || 'Tracer Study 2025',
   tracerAllowEdit: Boolean(s.tracerAllowEdit),
+  socialMedia: normalizeSocialMediaSettings(s.socialMedia),
 });
 
 export function SchoolSettingsPage() {
-  const { adapter, session, schoolSettings, refreshSchoolSettings, showToast, askConfirm } = usePortal();
+  const { adapter, session, schoolSettings, applySchoolSettings, refreshSchoolSettings, showToast, askConfirm } = usePortal();
   const [form, setForm] = useState<SchoolSettings>(() => normalizeSchoolSettingsForm(schoolSettings));
   const [misiText, setMisiText] = useState((schoolSettings.misi || []).join('\n'));
   const [jurusanText, setJurusanText] = useState(
@@ -1007,6 +1017,8 @@ export function SchoolSettingsPage() {
     ).join('\n')
   );
   const [uploadingField, setUploadingField] = useState<'logo' | 'banner' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [socialErrors, setSocialErrors] = useState<Partial<Record<SocialPlatformKey | 'whatsapp', string>>>({});
 
   useEffect(() => {
     setForm(normalizeSchoolSettingsForm(schoolSettings));
@@ -1017,7 +1029,65 @@ export function SchoolSettingsPage() {
         : DEFAULT_JURUSAN_LIST
       ).join('\n')
     );
+    setSocialErrors({});
   }, [schoolSettings]);
+
+  const socialState: SocialMediaSettings =
+    form.socialMedia || normalizeSocialMediaSettings(schoolSettings.socialMedia);
+
+  const updateSocialPlatform = (
+    platform: SocialPlatformKey,
+    patch: Partial<{ url: string; enabled: boolean }>
+  ) => {
+    const label = SOCIAL_PLATFORM_META.find((m) => m.key === platform)?.label || platform;
+    setForm((prev) => {
+      const prevSocial = prev.socialMedia || normalizeSocialMediaSettings(schoolSettings.socialMedia);
+      const nextEntry = {
+        ...prevSocial[platform],
+        ...patch,
+      };
+      const check = validateSocialUrl(nextEntry.url, label);
+      setSocialErrors((errPrev) => {
+        const nextErr = { ...errPrev };
+        if (check.valid) delete nextErr[platform];
+        else nextErr[platform] = check.error;
+        return nextErr;
+      });
+      return {
+        ...prev,
+        socialMedia: {
+          ...prevSocial,
+          [platform]: nextEntry,
+        },
+      };
+    });
+  };
+
+  const updateWhatsappConfig = (
+    patch: Partial<SocialMediaSettings['whatsapp']>
+  ) => {
+    setForm((prev) => {
+      const prevSocial = prev.socialMedia || normalizeSocialMediaSettings(schoolSettings.socialMedia);
+      const nextWa = {
+        ...prevSocial.whatsapp,
+        ...patch,
+      };
+      const check = validateWhatsappNumber(nextWa.number);
+      setSocialErrors((errPrev) => {
+        const nextErr = { ...errPrev };
+        if (check.valid) delete nextErr.whatsapp;
+        else nextErr.whatsapp = check.error;
+        return nextErr;
+      });
+      return {
+        ...prev,
+        socialMedia: {
+          ...prevSocial,
+          whatsapp: nextWa,
+        },
+      };
+    });
+  };
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -1052,16 +1122,48 @@ export function SchoolSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await adapter.updateSchoolSettings({
-      ...form,
-      misi: misiText.split('\n').map((s) => s.trim()).filter(Boolean),
-      kompetensiJurusan: jurusanText.split('\n').map((s) => s.trim()).filter(Boolean),
-    });
-    if (res.success) {
-      await refreshSchoolSettings();
-      showToast('Identitas & pengaturan sekolah berhasil disimpan.', 'success');
-    } else {
-      showToast(res.error || 'Gagal menyimpan.', 'error');
+    if (!form.namaSekolah.trim() || !form.npsn.trim()) {
+      showToast('Nama Sekolah dan NPSN wajib diisi.', 'error');
+      return;
+    }
+    const latestSocial = form.socialMedia || normalizeSocialMediaSettings(schoolSettings.socialMedia);
+    const validationErrors: Partial<Record<SocialPlatformKey | 'whatsapp', string>> = {};
+    for (const meta of SOCIAL_PLATFORM_META) {
+      const check = validateSocialUrl(latestSocial[meta.key]?.url || '', meta.label);
+      if (!check.valid && check.error) {
+        validationErrors[meta.key] = check.error;
+      }
+    }
+    const waCheck = validateWhatsappNumber(latestSocial.whatsapp?.number || '');
+    if (!waCheck.valid && waCheck.error) {
+      validationErrors.whatsapp = waCheck.error;
+    }
+    if (Object.keys(validationErrors).length > 0) {
+      setSocialErrors(validationErrors);
+      showToast('Periksa kembali format URL media sosial atau nomor WhatsApp yang belum valid.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const normalizedSocial = normalizeSocialMediaSettings(latestSocial);
+      const res = await adapter.updateSchoolSettings({
+        ...form,
+        socialMedia: normalizedSocial,
+        misi: misiText.split('\n').map((s) => s.trim()).filter(Boolean),
+        kompetensiJurusan: jurusanText.split('\n').map((s) => s.trim()).filter(Boolean),
+      });
+      if (res.success) {
+        if (res.data) {
+          applySchoolSettings(res.data);
+        }
+        await refreshSchoolSettings();
+        showToast('Identitas & pengaturan media sosial sekolah berhasil disimpan.', 'success');
+      } else {
+        showToast(res.error || 'Gagal menyimpan.', 'error');
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1076,7 +1178,7 @@ export function SchoolSettingsPage() {
         </p>
       </div>
 
-      <form onSubmit={handleSave} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
+      <form onSubmit={handleSave} noValidate className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
         {/* Upload Logo & Banner Sekolah */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-6 border-b border-slate-100 dark:border-slate-800">
           <div className="space-y-3">
@@ -1193,7 +1295,7 @@ export function SchoolSettingsPage() {
           </div>
           <div>
             <label className="block text-xs font-medium mb-1">Website</label>
-            <input type="url" value={form.website ?? ''} onChange={(e) => setForm({ ...form, website: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+            <input type="text" value={form.website ?? ''} onChange={(e) => setForm({ ...form, website: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
           </div>
           <div>
             <label className="block text-xs font-medium mb-1">Warna Identitas Utama</label>
@@ -1244,8 +1346,190 @@ export function SchoolSettingsPage() {
             <textarea rows={4} value={misiText ?? ''} onChange={(e) => setMisiText(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
           </div>
         </div>
-        <button type="submit" className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#0F294A] text-white">
-          Simpan Identitas Sekolah
+
+        {/* Bagian Integrasi Media Sosial Resmi & WhatsApp Humas */}
+        <div className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                <Share2 className="w-4 h-4 text-[#2563EB]" /> Media Sosial Resmi &amp; WhatsApp Admin/Humas
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ikon hanya tampil di halaman publik (Header/Topbar, Footer, dan Floating WhatsApp) bila tautan diisi dan berstatus Aktif.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            {SOCIAL_PLATFORM_META.map((meta) => {
+              const entry = socialState[meta.key];
+              const errMsg = socialErrors[meta.key];
+              const urlCheck = validateSocialUrl(entry?.url || '', meta.label);
+              const isVisiblePublic = Boolean(entry?.enabled && entry?.url.trim() && urlCheck.valid);
+
+              return (
+                <div
+                  key={meta.key}
+                  className="p-4 bg-white dark:bg-slate-900 flex flex-col md:flex-row md:items-center gap-3"
+                >
+                  <div className="flex items-center gap-2.5 md:w-44 shrink-0">
+                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                      <SocialPlatformIcon platform={meta.key} className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white">{meta.label}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {isVisiblePublic ? 'Tampil di web' : 'Tersembunyi'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={entry?.url ?? ''}
+                        onChange={(e) => updateSocialPlatform(meta.key, { url: e.target.value })}
+                        placeholder={meta.placeholder}
+                        className={`w-full px-3 py-2 text-xs sm:text-sm rounded-lg border bg-white dark:bg-slate-950 ${
+                          errMsg
+                            ? 'border-red-400 dark:border-red-700 focus:ring-red-500'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      />
+                      {entry?.url && (
+                        <button
+                          type="button"
+                          onClick={() => updateSocialPlatform(meta.key, { url: '' })}
+                          title="Kosongkan tautan"
+                          className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+                        >
+                          Kosongkan
+                        </button>
+                      )}
+                      {isVisiblePublic && (
+                        <a
+                          href={urlCheck.normalized}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Buka ${meta.label}`}
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#2563EB] hover:bg-blue-50 dark:hover:bg-blue-950/30 shrink-0"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
+                    </div>
+                    {errMsg && <p className="text-[11px] text-red-600 dark:text-red-400">{errMsg}</p>}
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 md:w-28 md:justify-end shrink-0 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(entry?.enabled)}
+                      onChange={(e) => updateSocialPlatform(meta.key, { enabled: e.target.checked })}
+                      className="rounded border-slate-300 text-[#0F294A] focus:ring-[#0F294A]"
+                    />
+                    <span>{entry?.enabled ? 'Aktif' : 'Nonaktif'}</span>
+                  </label>
+                </div>
+              );
+            })}
+
+            {/* WhatsApp Admin / Humas (untuk Floating Button, Topbar & Footer) */}
+            <div className="p-4 bg-slate-50/70 dark:bg-slate-950/50 space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-[#15803D] dark:text-emerald-400">
+                    <SocialPlatformIcon platform="whatsapp" className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      WhatsApp Admin / Humas (Floating Button &amp; Kontak)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Gunakan format kode negara tanpa tanda + (contoh: 6281234567890). Kosongkan untuk menyembunyikan tombol WhatsApp.
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(socialState.whatsapp?.enabled)}
+                    onChange={(e) => updateWhatsappConfig({ enabled: e.target.checked })}
+                    className="rounded border-slate-300 text-[#15803D] focus:ring-[#15803D]"
+                  />
+                  <span>{socialState.whatsapp?.enabled ? 'Aktifkan Tombol WhatsApp' : 'Nonaktif'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Nomor WhatsApp Admin / Humas
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={socialState.whatsapp?.number ?? ''}
+                      onChange={(e) => updateWhatsappConfig({ number: e.target.value })}
+                      placeholder="6281220004455"
+                      className={`w-full px-3 py-2 text-xs sm:text-sm font-mono rounded-lg border bg-white dark:bg-slate-950 ${
+                        socialErrors.whatsapp
+                          ? 'border-red-400 dark:border-red-700'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    />
+                    {socialState.whatsapp?.number && (
+                      <button
+                        type="button"
+                        onClick={() => updateWhatsappConfig({ number: '' })}
+                        className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 whitespace-nowrap"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
+                  {socialErrors.whatsapp && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400 mt-1">{socialErrors.whatsapp}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Label Tombol WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    value={socialState.whatsapp?.label ?? ''}
+                    onChange={(e) => updateWhatsappConfig({ label: e.target.value })}
+                    placeholder="Humas & Layanan Sekolah"
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Pesan Pembuka Otomatis (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={socialState.whatsapp?.defaultMessage ?? ''}
+                    onChange={(e) => updateWhatsappConfig({ defaultMessage: e.target.value })}
+                    placeholder="Halo Admin/Humas, saya ingin menanyakan informasi sekolah dan BKK."
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67] disabled:opacity-60 transition-colors"
+        >
+          {saving ? 'Menyimpan...' : 'Simpan Identitas & Media Sosial'}
         </button>
       </form>
 

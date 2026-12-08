@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import Papa from 'papaparse';
 
 /**
  * Mengekspor array objek ke file Excel (.xls SpreadsheetML) yang kompatibel langsung dengan Microsoft Excel & Google Sheets.
@@ -118,11 +119,12 @@ export function exportToCsv(
 }
 
 /**
- * Mem-parse teks CSV (mendukung koma ',', titik koma ';', tab '\t', baris sep=..., serta baris terbungkus kutipan Excel).
+ * Mem-parse teks CSV di browser menggunakan PapaParse (mendukung koma ',', titik koma ';', tab '\t',
+ * baris directive Excel sep=..., serta baris terbungkus kutipan Excel).
  */
 export function parseCsvText(rawText: string): { headers: string[]; rows: string[][] } {
   let cleaned = rawText.replace(/^\uFEFF/, '');
-  let forcedDelimiter: string | null = null;
+  let forcedDelimiter: string | undefined;
 
   // Tangani baris directive Excel seperti "sep=;" atau "sep=,"
   const sepMatch = cleaned.match(/^\s*sep=(.)\s*\r?\n/i);
@@ -131,78 +133,19 @@ export function parseCsvText(rawText: string): { headers: string[]; rows: string
     cleaned = cleaned.slice(sepMatch[0].length);
   }
 
-  const parseWithDelimiter = (text: string, delimiter: string): string[][] => {
-    const parsedRows: string[][] = [];
-    let currentRow: string[] = [];
-    let currentField = '';
-    let inQuotes = false;
-
-    for (let i = 0; i < text.length; i += 1) {
-      const ch = text[i];
-      const next = text[i + 1];
-
-      if (inQuotes) {
-        if (ch === '"' && next === '"') {
-          currentField += '"';
-          i += 1;
-        } else if (ch === '"') {
-          inQuotes = false;
-        } else {
-          currentField += ch;
-        }
-      } else if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === delimiter) {
-        currentRow.push(currentField.trim());
-        currentField = '';
-      } else if (ch === '\r' && next === '\n') {
-        currentRow.push(currentField.trim());
-        if (currentRow.some((cell) => cell.length > 0)) parsedRows.push(currentRow);
-        currentRow = [];
-        currentField = '';
-        i += 1;
-      } else if (ch === '\n' || ch === '\r') {
-        currentRow.push(currentField.trim());
-        if (currentRow.some((cell) => cell.length > 0)) parsedRows.push(currentRow);
-        currentRow = [];
-        currentField = '';
-      } else {
-        currentField += ch;
-      }
-    }
-
-    if (currentField.length > 0 || currentRow.length > 0) {
-      currentRow.push(currentField.trim());
-      if (currentRow.some((cell) => cell.length > 0)) parsedRows.push(currentRow);
-    }
-
-    return parsedRows;
+  const runPapaParse = (input: string, delimiter?: string): string[][] => {
+    const result = Papa.parse<string[]>(input, {
+      delimiter: delimiter || '',
+      delimitersToGuess: [',', ';', '\t', '|'],
+      skipEmptyLines: 'greedy',
+      header: false,
+    });
+    return (result.data || [])
+      .map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []))
+      .filter((row) => row.some((cell) => cell.length > 0));
   };
 
-  const detectDelimiter = (sampleLine: string): string => {
-    if (forcedDelimiter) return forcedDelimiter;
-    let commas = 0;
-    let semis = 0;
-    let tabs = 0;
-    let inQ = false;
-    for (let i = 0; i < sampleLine.length; i += 1) {
-      const c = sampleLine[i];
-      if (c === '"') {
-        inQ = !inQ;
-      } else if (!inQ) {
-        if (c === ',') commas += 1;
-        else if (c === ';') semis += 1;
-        else if (c === '\t') tabs += 1;
-      }
-    }
-    if (tabs >= semis && tabs >= commas && tabs > 0) return '\t';
-    if (semis > commas) return ';';
-    return ',';
-  };
-
-  const firstLine = cleaned.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
-  const delimiter = detectDelimiter(firstLine);
-  let parsedRows = parseWithDelimiter(cleaned, delimiter);
+  let parsedRows = runPapaParse(cleaned, forcedDelimiter);
 
   // Jika seluruh baris terbungkus dalam 1 kolom oleh Excel (mis. "namaLengkap,nisn,nis,...")
   if (
@@ -210,9 +153,8 @@ export function parseCsvText(rawText: string): { headers: string[]; rows: string
     parsedRows[0].length === 1 &&
     /[,;\t]/.test(parsedRows[0][0])
   ) {
-    const innerDelimiter = detectDelimiter(parsedRows[0][0]);
     const unwrappedText = parsedRows.map((r) => r[0] || '').join('\n');
-    const reparsed = parseWithDelimiter(unwrappedText, innerDelimiter);
+    const reparsed = runPapaParse(unwrappedText);
     if (reparsed.length > 0 && reparsed[0].length > 1) {
       parsedRows = reparsed;
     }
@@ -226,6 +168,14 @@ export function parseCsvText(rawText: string): { headers: string[]; rows: string
     headers: parsedRows[0],
     rows: parsedRows.slice(1),
   };
+}
+
+/**
+ * Membaca dan mem-parse berkas File CSV langsung di browser menggunakan PapaParse.
+ */
+export async function parseCsvFile(file: File): Promise<{ headers: string[]; rows: string[][] }> {
+  const text = await file.text();
+  return parseCsvText(text);
 }
 
 /**

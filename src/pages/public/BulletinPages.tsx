@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { SafeImage, SafeMedia } from '../../components/common/SafeImage';
+import { ShareButtons } from '../../components/common/ShareButtons';
 import { usePortal } from '../../context/PortalContext';
 import { Announcement, Article, ArticleType, Category, Comment, Gallery } from '../../types/portal';
 import { attemptBrowserPrint, downloadMagazinePdf } from '../../utils/exportUtils';
@@ -25,6 +26,7 @@ import {
   sanitizeUrl,
   stripHtml,
 } from '../../utils/security';
+import { applyDefaultSchoolMeta, updateDocumentMeta } from '../../utils/seo';
 
 export function ArticleListPage({
   pageTitle,
@@ -238,7 +240,7 @@ export function ArticleListPage({
 
 export function ArticleDetailPage() {
   const { slug } = useParams();
-  const { adapter, session, showToast } = usePortal();
+  const { adapter, session, schoolSettings, showToast } = usePortal();
   const [article, setArticle] = useState<Article | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -269,6 +271,45 @@ export function ArticleDetailPage() {
       adapter.incrementArticleViews(article.id);
     }
   }, [article?.id]);
+
+  const shareUrl =
+    typeof window !== 'undefined' && article
+      ? `${window.location.origin}${window.location.pathname}#/berita/${article.slug}`
+      : '';
+
+  useEffect(() => {
+    if (!article) return;
+    const summaryText =
+      article.metaDescription ||
+      article.subjudul ||
+      stripHtml(article.isiBerita).slice(0, 155);
+    updateDocumentMeta({
+      title: `${article.metaTitle || article.judul} — ${schoolSettings.namaSekolah}`,
+      description: summaryText,
+      image: article.gambarUtama || schoolSettings.bannerUrl,
+      url: shareUrl,
+      type: 'article',
+      siteName: schoolSettings.namaSekolah,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'NewsArticle',
+        headline: article.judul,
+        description: summaryText,
+        datePublished: article.tanggalPublikasi || article.createdAt,
+        author: {
+          '@type': 'Person',
+          name: article.penulisNama,
+        },
+        publisher: {
+          '@type': 'Organization',
+          name: schoolSettings.namaSekolah,
+        },
+      },
+    });
+    return () => {
+      applyDefaultSchoolMeta(schoolSettings);
+    };
+  }, [article, schoolSettings, shareUrl]);
 
   const handleComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -323,12 +364,19 @@ export function ArticleDetailPage() {
             {article.subjudul}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-slate-800">
-          <span>Ditulis oleh <strong className="text-slate-800 dark:text-slate-200">{article.penulisNama}</strong></span>
-          <span aria-hidden="true">·</span>
-          <span>{formatTanggalId(article.tanggalPublikasi)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{article.views + 1} kali dibaca</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Ditulis oleh <strong className="text-slate-800 dark:text-slate-200">{article.penulisNama}</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>{formatTanggalId(article.tanggalPublikasi)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{article.views + 1} kali dibaca</span>
+          </div>
+          <ShareButtons
+            url={shareUrl}
+            shareText={`Baca Media Gritama: ${article.judul} - Selengkapnya di: ${shareUrl}`}
+            compact
+          />
         </div>
       </header>
 
@@ -348,6 +396,14 @@ export function ArticleDetailPage() {
         className="max-w-2xl mx-auto leading-relaxed text-[16px] text-slate-800 dark:text-slate-200 [&_h3]:font-display [&_h3]:text-xl [&_h3]:font-bold [&_h3]:text-slate-900 dark:[&_h3]:text-white [&_h3]:mt-6 [&_h3]:mb-2 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-4 [&_li]:mb-1 [&_blockquote]:border-l-4 [&_blockquote]:border-[#2563EB] [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-slate-600 dark:[&_blockquote]:text-slate-300 [&_blockquote]:my-4"
         dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(article.isiBerita) }}
       />
+
+      <div className="max-w-2xl mx-auto">
+        <ShareButtons
+          url={shareUrl}
+          shareText={`Baca Media Gritama: ${article.judul} - Selengkapnya di: ${shareUrl}`}
+          heading="Bagikan Berita Ini"
+        />
+      </div>
 
       {/* Comments Section */}
       <section className="max-w-2xl mx-auto pt-8 border-t border-slate-200 dark:border-slate-800 space-y-6">

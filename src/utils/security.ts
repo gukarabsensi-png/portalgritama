@@ -1,4 +1,4 @@
-import { JobStatus, JobVacancy, UserRoleCode } from '../types/portal';
+import { JobStatus, JobVacancy, SocialMediaSettings, SocialPlatformKey, UserRoleCode } from '../types/portal';
 
 /**
  * Menghasilkan slug URL bersih dari judul.
@@ -31,6 +31,136 @@ export function sanitizeUrl(url?: string): string {
   }
   return '';
 }
+
+export const SOCIAL_PLATFORM_META: {
+  key: SocialPlatformKey;
+  label: string;
+  placeholder: string;
+}[] = [
+  { key: 'instagram', label: 'Instagram', placeholder: 'https://instagram.com/akun_resmi' },
+  { key: 'facebook', label: 'Facebook', placeholder: 'https://facebook.com/halaman_resmi' },
+  { key: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@kanal_resmi' },
+  { key: 'tiktok', label: 'TikTok', placeholder: 'https://tiktok.com/@akun_resmi' },
+];
+
+export const DEFAULT_SOCIAL_MEDIA_SETTINGS: SocialMediaSettings = {
+  instagram: { url: '', enabled: true },
+  facebook: { url: '', enabled: true },
+  youtube: { url: '', enabled: true },
+  tiktok: { url: '', enabled: true },
+  whatsapp: {
+    number: '',
+    enabled: false,
+    label: 'Humas & Layanan Sekolah',
+    defaultMessage: 'Halo Admin/Humas, saya ingin menanyakan informasi terkait sekolah dan BKK.',
+  },
+};
+
+export function validateSocialUrl(
+  rawUrl?: string,
+  label = 'Tautan'
+): { valid: boolean; normalized: string; error?: string } {
+  let trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: true, normalized: '' };
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return { valid: false, normalized: '', error: `${label}: skema URL tidak diizinkan.` };
+  }
+  if (/\s/.test(trimmed)) {
+    return { valid: false, normalized: trimmed, error: `${label}: URL tidak boleh mengandung spasi.` };
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    trimmed = `https://${trimmed.replace(/^\/+/, '')}`;
+  } else if (!/^https?:\/\//i.test(trimmed)) {
+    return {
+      valid: false,
+      normalized: trimmed,
+      error: `${label}: URL harus menggunakan skema https:// atau http://`,
+    };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname || !parsed.hostname.includes('.') || parsed.hostname.endsWith('.')) {
+      return {
+        valid: false,
+        normalized: trimmed,
+        error: `${label}: domain URL tidak valid.`,
+      };
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return { valid: false, normalized: trimmed, error: `${label}: format URL tidak valid.` };
+  }
+}
+
+export function normalizeWhatsappDigits(raw?: string): string {
+  const digits = String(raw || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) {
+    return `62${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+export function validateWhatsappNumber(raw?: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return { valid: true, normalized: '' };
+  }
+  const normalized = normalizeWhatsappDigits(trimmed);
+  if (normalized.length < 9 || normalized.length > 16) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Nomor WhatsApp harus berisi 9–16 digit angka (contoh: 6281234567890).',
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function buildWhatsappHref(number?: string, message?: string): string {
+  const digits = normalizeWhatsappDigits(number);
+  if (!digits) return '';
+  const text = String(message || '').trim();
+  return text ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : `https://wa.me/${digits}`;
+}
+
+export function normalizeSocialMediaSettings(
+  raw?: Partial<SocialMediaSettings> | null
+): SocialMediaSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const normalizeLink = (key: SocialPlatformKey) => {
+    const entry = src[key];
+    const urlCheck = validateSocialUrl(entry?.url || '', key);
+    return {
+      url: urlCheck.valid ? urlCheck.normalized : '',
+      enabled: entry?.enabled !== false,
+    };
+  };
+  const waRaw = src.whatsapp;
+  const waDigits = normalizeWhatsappDigits(waRaw?.number || '');
+  return {
+    instagram: normalizeLink('instagram'),
+    facebook: normalizeLink('facebook'),
+    youtube: normalizeLink('youtube'),
+    tiktok: normalizeLink('tiktok'),
+    whatsapp: {
+      number: waDigits,
+      enabled: Boolean(waRaw?.enabled),
+      label: String(waRaw?.label || DEFAULT_SOCIAL_MEDIA_SETTINGS.whatsapp.label || 'Admin / Humas').trim(),
+      defaultMessage: String(
+        waRaw?.defaultMessage || DEFAULT_SOCIAL_MEDIA_SETTINGS.whatsapp.defaultMessage || ''
+      ).trim(),
+    },
+  };
+}
+
 
 export function extractYouTubeVideoId(url?: string): string | null {
   if (!url) return null;

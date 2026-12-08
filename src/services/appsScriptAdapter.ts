@@ -114,9 +114,127 @@ function guessExtensionFromMime(mimeType: string): string {
   return 'jpg';
 }
 
+interface CacheEntry {
+  expiresAt: number;
+  response: ApiResponse<unknown>;
+}
+
 export class AppsScriptAdapter implements PortalDataAdapter {
   readonly mode = 'PRODUCTION' as const;
   private token = '';
+  private readCache = new Map<string, CacheEntry>();
+  private inflightCache = new Map<string, Promise<ApiResponse<unknown>>>();
+
+  private getScopeKey(): string {
+    return this.token ? `u:${this.token.slice(-12)}` : 'anon';
+  }
+
+  private clearCache(): void {
+    this.readCache.clear();
+    this.inflightCache.clear();
+  }
+
+  private setCachedResponse<T>(cacheKey: string, ttlMs: number, response: ApiResponse<T>): void {
+    if (response && response.success) {
+      this.readCache.set(cacheKey, {
+        expiresAt: Date.now() + ttlMs,
+        response: response as ApiResponse<unknown>,
+      });
+    }
+  }
+
+  private async cachedRead<T>(
+    cacheKey: string,
+    ttlMs: number,
+    fetcher: () => Promise<ApiResponse<T>>
+  ): Promise<ApiResponse<T>> {
+    const cached = this.readCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.response as ApiResponse<T>;
+    }
+    const existingInflight = this.inflightCache.get(cacheKey);
+    if (existingInflight) {
+      return existingInflight as Promise<ApiResponse<T>>;
+    }
+    const promise = fetcher()
+      .then((res) => {
+        if (res && res.success) {
+          this.setCachedResponse(cacheKey, ttlMs, res);
+        }
+        return res;
+      })
+      .finally(() => {
+        this.inflightCache.delete(cacheKey);
+      });
+    this.inflightCache.set(cacheKey, promise as Promise<ApiResponse<unknown>>);
+    return promise;
+  }
+
+  private async mutateAndInvalidate<T>(action: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+    const res = await action();
+    if (res && res.success) {
+      this.clearCache();
+    }
+    return res;
+  }
+
+  private warmCachesFromSnapshot(snap: PortalDatabase, scope: string): void {
+    const shortTtl = 60_000;
+    const staticTtl = 180_000;
+    if (snap.schoolSettings) {
+      this.setCachedResponse('schoolSettings', staticTtl, { success: true, data: snap.schoolSettings });
+    }
+    if (Array.isArray(snap.categories)) {
+      this.setCachedResponse('categories', staticTtl, { success: true, data: snap.categories });
+    }
+    if (Array.isArray(snap.tags)) {
+      this.setCachedResponse('tags', staticTtl, { success: true, data: snap.tags });
+    }
+    if (Array.isArray(snap.jobCategories)) {
+      this.setCachedResponse('jobCategories', staticTtl, { success: true, data: snap.jobCategories });
+    }
+    if (Array.isArray(snap.articles)) {
+      const pubArticles = snap.articles
+        .filter((a) => a.status === 'Published')
+        .sort((a, b) =>
+          String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''))
+        );
+      this.setCachedResponse(`articles:pub:${scope}`, shortTtl, { success: true, data: pubArticles });
+    }
+    if (Array.isArray(snap.announcements)) {
+      const pubAnn = snap.announcements
+        .filter((a) => a.status === 'Published')
+        .sort((a, b) =>
+          String(b.createdAt || b.tanggalMulai || '').localeCompare(String(a.createdAt || a.tanggalMulai || ''))
+        );
+      this.setCachedResponse(`announcements:pub:${scope}`, shortTtl, { success: true, data: pubAnn });
+    }
+    if (Array.isArray(snap.galleries)) {
+      const pubGal = snap.galleries.filter((g) => g.status === 'Published');
+      this.setCachedResponse(`galleries:pub:${scope}`, shortTtl, { success: true, data: pubGal });
+    }
+    if (Array.isArray(snap.companies)) {
+      this.setCachedResponse(`companies:${scope}`, shortTtl, { success: true, data: snap.companies });
+    }
+    if (Array.isArray(snap.jobVacancies)) {
+      const pubJobs = snap.jobVacancies.filter(
+        (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+      );
+      this.setCachedResponse(`jobs:pub:${scope}`, shortTtl, { success: true, data: pubJobs });
+      if (scope === 'anon') {
+        this.setCachedResponse(`jobs:all:${scope}`, shortTtl, { success: true, data: pubJobs });
+      }
+    }
+    if (Array.isArray(snap.careerEvents)) {
+      this.setCachedResponse('careerEvents', shortTtl, { success: true, data: snap.careerEvents });
+    }
+    if (Array.isArray(snap.recruitmentSchedules)) {
+      this.setCachedResponse('recruitmentSchedules', shortTtl, {
+        success: true,
+        data: snap.recruitmentSchedules,
+      });
+    }
+  }
 
   private async offloadDataUrl(
     rawUrl: string | undefined,
@@ -150,6 +268,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   }
 
   loginUser = async (email: string, password: string): Promise<ApiResponse<AuthSession>> => {
+    this.clearCache();
     const res = await callGas<AuthSession>('loginUser', email, password);
     if (res.success && res.data?.token) {
       this.token = res.data.token;
@@ -160,6 +279,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   logoutUser = async () => {
     const activeToken = this.token;
     this.token = '';
+    this.clearCache();
     if (!activeToken) {
       return { success: true, data: null };
     }
@@ -173,6 +293,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
     const res = await callGas<AuthSession | null>('getCurrentUser', this.token);
     if (!res.success || !res.data) {
       this.token = '';
+      this.clearCache();
     }
     return res;
   };
@@ -180,7 +301,8 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   changeOwnPassword = (currentPassword: string, newPassword: string) =>
     callGas<null>('changeOwnPassword', this.token, currentPassword, newPassword);
 
-  getSchoolSettings = () => callGas<SchoolSettings>('getSchoolSettings');
+  getSchoolSettings = () =>
+    this.cachedRead('schoolSettings', 180_000, () => callGas<SchoolSettings>('getSchoolSettings'));
 
   updateSchoolSettings = async (payload: Partial<SchoolSettings>): Promise<ApiResponse<SchoolSettings>> => {
     try {
@@ -191,15 +313,30 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       if (nextPayload.bannerUrl?.startsWith('data:')) {
         nextPayload.bannerUrl = await this.offloadDataUrl(nextPayload.bannerUrl, 'banner-sekolah', 'LOGO');
       }
-      return callGas<SchoolSettings>('updateSchoolSettings', this.token, nextPayload);
+      return this.mutateAndInvalidate(() =>
+        callGas<SchoolSettings>('updateSchoolSettings', this.token, nextPayload)
+      );
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
-  getDashboardSnapshot = () => callGas<PortalDatabase>('getDashboardSnapshot', this.token);
+  getDashboardSnapshot = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`snapshot:${scope}`, 60_000, async () => {
+      const res = await callGas<PortalDatabase>('getDashboardSnapshot', this.token);
+      if (res.success && res.data) {
+        this.warmCachesFromSnapshot(res.data, scope);
+      }
+      return res;
+    });
+  };
 
-  getArticles = (publicOnly = false) => callGas<Article[]>('getArticles', this.token, publicOnly);
+  getArticles = (publicOnly = false) => {
+    const scope = this.getScopeKey();
+    const key = publicOnly ? `articles:pub:${scope}` : `articles:all:${scope}`;
+    return this.cachedRead(key, 60_000, () => callGas<Article[]>('getArticles', this.token, publicOnly));
+  };
 
   incrementArticleViews = async (id: string) => {
     await callGas<null>('incrementArticleViews', id);
@@ -214,7 +351,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         nextPayload.gambarUtama =
           (await this.offloadDataUrl(nextPayload.gambarUtama, nextPayload.slug || 'media-berita', 'ARTICLES')) || '';
       }
-      return callGas<Article>('createArticle', this.token, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Article>('createArticle', this.token, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
@@ -227,30 +364,36 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         nextPayload.gambarUtama =
           (await this.offloadDataUrl(nextPayload.gambarUtama, `artikel-${id}`, 'ARTICLES')) || '';
       }
-      return callGas<Article>('updateArticle', this.token, id, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Article>('updateArticle', this.token, id, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
   publishArticle = (id: string, nextStatus: ArticleStatus, catatanEditor?: string) =>
-    callGas<Article>('publishArticle', this.token, id, nextStatus, catatanEditor);
+    this.mutateAndInvalidate(() => callGas<Article>('publishArticle', this.token, id, nextStatus, catatanEditor));
 
-  deleteArticle = (id: string) => callGas<null>('deleteArticle', this.token, id);
+  deleteArticle = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteArticle', this.token, id));
 
   addComment = (articleId: string, isi: string, authorName?: string) =>
-    callGas<null>('addComment', this.token, articleId, isi, authorName);
+    this.mutateAndInvalidate(() => callGas<null>('addComment', this.token, articleId, isi, authorName));
 
-  getCategories = () => callGas<Category[]>('getCategories');
+  getCategories = () => this.cachedRead('categories', 180_000, () => callGas<Category[]>('getCategories'));
 
   createCategory = (payload: { nama: string; deskripsi: string }) =>
-    callGas<Category>('createCategory', this.token, payload);
+    this.mutateAndInvalidate(() => callGas<Category>('createCategory', this.token, payload));
 
-  deleteCategory = (id: string) => callGas<null>('deleteCategory', this.token, id);
+  deleteCategory = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteCategory', this.token, id));
 
-  getTags = () => callGas<Tag[]>('getTags');
+  getTags = () => this.cachedRead('tags', 180_000, () => callGas<Tag[]>('getTags'));
 
-  getAnnouncements = (publicOnly = false) => callGas<Announcement[]>('getAnnouncements', this.token, publicOnly);
+  getAnnouncements = (publicOnly = false) => {
+    const scope = this.getScopeKey();
+    const key = publicOnly ? `announcements:pub:${scope}` : `announcements:all:${scope}`;
+    return this.cachedRead(key, 60_000, () => callGas<Announcement[]>('getAnnouncements', this.token, publicOnly));
+  };
 
   createAnnouncement = async (
     payload: Omit<Announcement, 'id' | 'createdAt' | 'updatedAt'>
@@ -264,7 +407,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           'ANNOUNCEMENTS'
         );
       }
-      return callGas<Announcement>('createAnnouncement', this.token, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Announcement>('createAnnouncement', this.token, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
@@ -283,15 +426,20 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           'ANNOUNCEMENTS'
         );
       }
-      return callGas<Announcement>('updateAnnouncement', this.token, id, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Announcement>('updateAnnouncement', this.token, id, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
-  deleteAnnouncement = (id: string) => callGas<null>('deleteAnnouncement', this.token, id);
+  deleteAnnouncement = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteAnnouncement', this.token, id));
 
-  getGalleries = (publicOnly = false) => callGas<Gallery[]>('getGalleries', this.token, publicOnly);
+  getGalleries = (publicOnly = false) => {
+    const scope = this.getScopeKey();
+    const key = publicOnly ? `galleries:pub:${scope}` : `galleries:all:${scope}`;
+    return this.cachedRead(key, 60_000, () => callGas<Gallery[]>('getGalleries', this.token, publicOnly));
+  };
 
   createGallery = async (payload: Omit<Gallery, 'id' | 'createdAt' | 'updatedAt'>): Promise<ApiResponse<Gallery>> => {
     try {
@@ -314,7 +462,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           'MAGAZINES'
         );
       }
-      return callGas<Gallery>('createGallery', this.token, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Gallery>('createGallery', this.token, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
@@ -341,15 +489,19 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           'MAGAZINES'
         );
       }
-      return callGas<Gallery>('updateGallery', this.token, id, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Gallery>('updateGallery', this.token, id, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
-  deleteGallery = (id: string) => callGas<null>('deleteGallery', this.token, id);
+  deleteGallery = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteGallery', this.token, id));
 
-  getCompanies = () => callGas<Company[]>('getCompanies', this.token);
+  getCompanies = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`companies:${scope}`, 60_000, () => callGas<Company[]>('getCompanies', this.token));
+  };
 
   createCompany = async (payload: Omit<Company, 'id' | 'createdAt' | 'updatedAt'>): Promise<ApiResponse<Company>> => {
     try {
@@ -358,7 +510,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         nextPayload.logoUrl =
           (await this.offloadDataUrl(nextPayload.logoUrl, `logo-mitra-${Date.now()}`, 'COMPANIES')) || '';
       }
-      return callGas<Company>('createCompany', this.token, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Company>('createCompany', this.token, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
@@ -371,25 +523,42 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         nextPayload.logoUrl =
           (await this.offloadDataUrl(nextPayload.logoUrl, `logo-mitra-${id}`, 'COMPANIES')) || '';
       }
-      return callGas<Company>('updateCompany', this.token, id, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Company>('updateCompany', this.token, id, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
-  deleteCompany = (id: string) => callGas<null>('deleteCompany', this.token, id);
+  deleteCompany = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteCompany', this.token, id));
 
-  getJobCategories = () => callGas<JobCategory[]>('getJobCategories');
-  getJobVacancies = (publicOnly = false) => callGas<JobVacancy[]>('getJobVacancies', this.token, publicOnly);
+  getJobCategories = () =>
+    this.cachedRead('jobCategories', 180_000, () => callGas<JobCategory[]>('getJobCategories'));
+
+  getJobVacancies = (publicOnly = false) => {
+    const scope = this.getScopeKey();
+    const key = publicOnly ? `jobs:pub:${scope}` : `jobs:all:${scope}`;
+    return this.cachedRead(key, 60_000, () => callGas<JobVacancy[]>('getJobVacancies', this.token, publicOnly));
+  };
+
   createJobVacancy = (payload: Omit<JobVacancy, 'id' | 'createdAt' | 'updatedAt'>) =>
-    callGas<JobVacancy>('createJobVacancy', this.token, payload);
-  updateJobVacancy = (id: string, payload: Partial<JobVacancy>) =>
-    callGas<JobVacancy>('updateJobVacancy', this.token, id, payload);
-  verifyJobVacancy = (id: string, approve: boolean, catatan?: string) =>
-    callGas<JobVacancy>('verifyJobVacancy', this.token, id, approve, catatan);
-  deleteJobVacancy = (id: string) => callGas<null>('deleteJobVacancy', this.token, id);
+    this.mutateAndInvalidate(() => callGas<JobVacancy>('createJobVacancy', this.token, payload));
 
-  getJobApplications = () => callGas<JobApplication[]>('getJobApplications', this.token);
+  updateJobVacancy = (id: string, payload: Partial<JobVacancy>) =>
+    this.mutateAndInvalidate(() => callGas<JobVacancy>('updateJobVacancy', this.token, id, payload));
+
+  verifyJobVacancy = (id: string, approve: boolean, catatan?: string) =>
+    this.mutateAndInvalidate(() => callGas<JobVacancy>('verifyJobVacancy', this.token, id, approve, catatan));
+
+  deleteJobVacancy = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteJobVacancy', this.token, id));
+
+  getJobApplications = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`jobApps:${scope}`, 45_000, () =>
+      callGas<JobApplication[]>('getJobApplications', this.token)
+    );
+  };
 
   createJobApplication = async (payload: {
     jobId: string;
@@ -431,7 +600,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           })
         );
       }
-      return callGas<JobApplication>('createJobApplication', this.token, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<JobApplication>('createJobApplication', this.token, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
@@ -444,44 +613,77 @@ export class AppsScriptAdapter implements PortalDataAdapter {
     verifikasiPenyaluran?: boolean,
     buktiPenyaluran?: string
   ) =>
-    callGas<JobApplication>(
-      'updateApplicationStatus',
-      this.token,
-      id,
-      statusSeleksi,
-      catatanAdmin,
-      verifikasiPenyaluran,
-      buktiPenyaluran
+    this.mutateAndInvalidate(() =>
+      callGas<JobApplication>(
+        'updateApplicationStatus',
+        this.token,
+        id,
+        statusSeleksi,
+        catatanAdmin,
+        verifikasiPenyaluran,
+        buktiPenyaluran
+      )
     );
 
-  deleteJobApplication = (id: string) => callGas<null>('deleteJobApplication', this.token, id);
+  deleteJobApplication = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteJobApplication', this.token, id));
 
-  getCareerEvents = () => callGas<CareerEvent[]>('getCareerEvents');
+  getCareerEvents = () => this.cachedRead('careerEvents', 60_000, () => callGas<CareerEvent[]>('getCareerEvents'));
+
   createCareerEvent = (payload: Omit<CareerEvent, 'id' | 'createdAt' | 'updatedAt'>) =>
-    callGas<CareerEvent>('createCareerEvent', this.token, payload);
+    this.mutateAndInvalidate(() => callGas<CareerEvent>('createCareerEvent', this.token, payload));
+
   updateCareerEvent = (id: string, payload: Partial<CareerEvent>) =>
-    callGas<CareerEvent>('updateCareerEvent', this.token, id, payload);
-  deleteCareerEvent = (id: string) => callGas<null>('deleteCareerEvent', this.token, id);
-  registerForEvent = (eventId: string) => callGas<null>('registerForEvent', this.token, eventId);
+    this.mutateAndInvalidate(() => callGas<CareerEvent>('updateCareerEvent', this.token, id, payload));
 
-  getRecruitmentSchedules = () => callGas<RecruitmentSchedule[]>('getRecruitmentSchedules');
+  deleteCareerEvent = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteCareerEvent', this.token, id));
+
+  registerForEvent = (eventId: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('registerForEvent', this.token, eventId));
+
+  getRecruitmentSchedules = () =>
+    this.cachedRead('recruitmentSchedules', 60_000, () =>
+      callGas<RecruitmentSchedule[]>('getRecruitmentSchedules')
+    );
+
   createRecruitmentSchedule = (payload: Omit<RecruitmentSchedule, 'id' | 'createdAt' | 'updatedAt'>) =>
-    callGas<RecruitmentSchedule>('createRecruitmentSchedule', this.token, payload);
-  updateRecruitmentSchedule = (id: string, payload: Partial<RecruitmentSchedule>) =>
-    callGas<RecruitmentSchedule>('updateRecruitmentSchedule', this.token, id, payload);
-  deleteRecruitmentSchedule = (id: string) => callGas<null>('deleteRecruitmentSchedule', this.token, id);
+    this.mutateAndInvalidate(() =>
+      callGas<RecruitmentSchedule>('createRecruitmentSchedule', this.token, payload)
+    );
 
-  getAlumni = () => callGas<Alumni[]>('getAlumni', this.token);
-  registerAlumni = (payload: AlumniRegistrationPayload) => callGas<Alumni>('registerAlumni', payload);
-  createAlumni = (payload: AdminAlumniUpsertPayload) => callGas<Alumni>('createAlumni', this.token, payload);
+  updateRecruitmentSchedule = (id: string, payload: Partial<RecruitmentSchedule>) =>
+    this.mutateAndInvalidate(() =>
+      callGas<RecruitmentSchedule>('updateRecruitmentSchedule', this.token, id, payload)
+    );
+
+  deleteRecruitmentSchedule = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteRecruitmentSchedule', this.token, id));
+
+  getAlumni = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`alumni:${scope}`, 45_000, () => callGas<Alumni[]>('getAlumni', this.token));
+  };
+
+  registerAlumni = (payload: AlumniRegistrationPayload) =>
+    this.mutateAndInvalidate(() => callGas<Alumni>('registerAlumni', payload));
+
+  createAlumni = (payload: AdminAlumniUpsertPayload) =>
+    this.mutateAndInvalidate(() => callGas<Alumni>('createAlumni', this.token, payload));
+
   updateAlumni = (id: string, payload: AdminAlumniUpsertPayload) =>
-    callGas<Alumni>('updateAlumni', this.token, id, payload);
-  deleteAlumni = (id: string) => callGas<null>('deleteAlumni', this.token, id);
-  deleteAllAlumni = () => callGas<null>('deleteAllAlumni', this.token);
+    this.mutateAndInvalidate(() => callGas<Alumni>('updateAlumni', this.token, id, payload));
+
+  deleteAlumni = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteAlumni', this.token, id));
+
+  deleteAllAlumni = () => this.mutateAndInvalidate(() => callGas<null>('deleteAllAlumni', this.token));
+
   bulkImportAlumni = (rows: BulkAlumniImportRow[], options?: BulkAlumniImportOptions) =>
-    callGas<BulkAlumniImportResult>('bulkImportAlumni', this.token, rows, options);
+    this.mutateAndInvalidate(() => callGas<BulkAlumniImportResult>('bulkImportAlumni', this.token, rows, options));
+
   verifyAlumni = (id: string, status: Alumni['verifikasiStatus'], catatan?: string) =>
-    callGas<Alumni>('verifyAlumni', this.token, id, status, catatan);
+    this.mutateAndInvalidate(() => callGas<Alumni>('verifyAlumni', this.token, id, status, catatan));
 
   updateAlumniProfile = async (id: string, payload: Partial<Alumni>): Promise<ApiResponse<Alumni>> => {
     try {
@@ -511,16 +713,18 @@ export class AppsScriptAdapter implements PortalDataAdapter {
           })
         );
       }
-      return callGas<Alumni>('updateAlumniProfile', this.token, id, nextPayload);
+      return this.mutateAndInvalidate(() => callGas<Alumni>('updateAlumniProfile', this.token, id, nextPayload));
     } catch (e) {
       return { success: false, error: (e as Error).message };
     }
   };
 
   addAlumniEducation = (payload: Omit<AlumniEducation, 'id' | 'createdAt' | 'updatedAt'>) =>
-    callGas<AlumniEducation>('addAlumniEducation', this.token, payload);
+    this.mutateAndInvalidate(() => callGas<AlumniEducation>('addAlumniEducation', this.token, payload));
+
   addAlumniEmployment = (payload: Omit<AlumniEmployment, 'id' | 'createdAt' | 'updatedAt'>) =>
-    callGas<AlumniEmployment>('addAlumniEmployment', this.token, payload);
+    this.mutateAndInvalidate(() => callGas<AlumniEmployment>('addAlumniEmployment', this.token, payload));
+
   updateAlumniEmploymentStatusByBkk = (
     alumniId: string,
     payload: {
@@ -530,40 +734,89 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       jabatan?: string;
       catatan: string;
     }
-  ) => callGas<Alumni>('updateAlumniEmploymentStatusByBkk', this.token, alumniId, payload);
+  ) =>
+    this.mutateAndInvalidate(() =>
+      callGas<Alumni>('updateAlumniEmploymentStatusByBkk', this.token, alumniId, payload)
+    );
 
-  getTracerStudies = () => callGas<TracerStudy[]>('getTracerStudies', this.token);
+  getTracerStudies = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`tracers:${scope}`, 45_000, () => callGas<TracerStudy[]>('getTracerStudies', this.token));
+  };
+
   submitTracerStudy = (
     payload: Omit<TracerStudy, 'id' | 'createdAt' | 'updatedAt' | 'submittedAt' | 'editHistory' | 'statusPengisian'>
-  ) => callGas<TracerStudy>('submitTracerStudy', this.token, payload);
+  ) => this.mutateAndInvalidate(() => callGas<TracerStudy>('submitTracerStudy', this.token, payload));
+
   updateTracerStudy = (
     id: string,
     payload: Partial<Omit<TracerStudy, 'id' | 'createdAt' | 'updatedAt' | 'submittedAt' | 'editHistory'>>
-  ) => callGas<TracerStudy>('updateTracerStudy', this.token, id, payload);
-  deleteTracerStudy = (id: string) => callGas<null>('deleteTracerStudy', this.token, id);
-  bulkImportTracerStudy = (rows: BulkTracerImportRow[], options?: BulkTracerImportOptions) =>
-    callGas<BulkTracerImportResult>('bulkImportTracerStudy', this.token, rows, options);
-  getTracerStatistics = (filters?: TracerFilterParams) =>
-    callGas<TracerStatistics>('getTracerStatistics', this.token, filters);
+  ) => this.mutateAndInvalidate(() => callGas<TracerStudy>('updateTracerStudy', this.token, id, payload));
 
-  getUsers = () => callGas<Array<Omit<User, 'passwordHash' | 'salt'>>>('getUsers', this.token);
-  createUser = (payload: AdminUserCreatePayload) =>
-    callGas<Omit<User, 'passwordHash' | 'salt'>>('createUser', this.token, payload);
-  updateUser = (id: string, payload: AdminUserUpdatePayload) =>
-    callGas<Omit<User, 'passwordHash' | 'salt'>>('updateUser', this.token, id, payload);
-  updateUserRoleAndStatus = (id: string, role: UserRoleCode, status: User['status']) =>
-    callGas<null>('updateUserRoleAndStatus', this.token, id, role, status);
-  deleteUser = (id: string) => callGas<null>('deleteUser', this.token, id);
-  getNotifications = () => callGas<AppNotification[]>('getNotifications', this.token);
-  markNotificationRead = async (id: string) => {
-    await callGas<null>('markNotificationRead', this.token, id);
+  deleteTracerStudy = (id: string) =>
+    this.mutateAndInvalidate(() => callGas<null>('deleteTracerStudy', this.token, id));
+
+  bulkImportTracerStudy = (rows: BulkTracerImportRow[], options?: BulkTracerImportOptions) =>
+    this.mutateAndInvalidate(() =>
+      callGas<BulkTracerImportResult>('bulkImportTracerStudy', this.token, rows, options)
+    );
+
+  getTracerStatistics = (filters?: TracerFilterParams) => {
+    const filterKey = JSON.stringify(filters || {});
+    return this.cachedRead(`tracerStats:${filterKey}`, 60_000, () =>
+      callGas<TracerStatistics>('getTracerStatistics', this.token, filters)
+    );
   };
-  getActivityLogs = () => callGas<ActivityLog[]>('getActivityLogs', this.token);
+
+  getUsers = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`users:${scope}`, 45_000, () =>
+      callGas<Array<Omit<User, 'passwordHash' | 'salt'>>>('getUsers', this.token)
+    );
+  };
+
+  createUser = (payload: AdminUserCreatePayload) =>
+    this.mutateAndInvalidate(() =>
+      callGas<Omit<User, 'passwordHash' | 'salt'>>('createUser', this.token, payload)
+    );
+
+  updateUser = (id: string, payload: AdminUserUpdatePayload) =>
+    this.mutateAndInvalidate(() =>
+      callGas<Omit<User, 'passwordHash' | 'salt'>>('updateUser', this.token, id, payload)
+    );
+
+  updateUserRoleAndStatus = (id: string, role: UserRoleCode, status: User['status']) =>
+    this.mutateAndInvalidate(() => callGas<null>('updateUserRoleAndStatus', this.token, id, role, status));
+
+  deleteUser = (id: string) => this.mutateAndInvalidate(() => callGas<null>('deleteUser', this.token, id));
+
+  getNotifications = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`notifications:${scope}`, 30_000, () =>
+      callGas<AppNotification[]>('getNotifications', this.token)
+    );
+  };
+
+  markNotificationRead = async (id: string) => {
+    await this.mutateAndInvalidate(() => callGas<null>('markNotificationRead', this.token, id));
+  };
+
+  getActivityLogs = () => {
+    const scope = this.getScopeKey();
+    return this.cachedRead(`activityLogs:${scope}`, 30_000, () =>
+      callGas<ActivityLog[]>('getActivityLogs', this.token)
+    );
+  };
+
   createBackup = () => callGas<PortalDatabase>('createBackup', this.token);
-  restoreBackup = (snapshot: PortalDatabase) => callGas<null>('restoreBackup', this.token, snapshot);
+
+  restoreBackup = (snapshot: PortalDatabase) =>
+    this.mutateAndInvalidate(() => callGas<null>('restoreBackup', this.token, snapshot));
+
   resetDemoData = async () => ({
     success: false,
     error: 'Reset demo data tidak tersedia di mode PRODUCTION.',
   });
-  resetAllData = () => callGas<null>('resetAllData', this.token);
+
+  resetAllData = () => this.mutateAndInvalidate(() => callGas<null>('resetAllData', this.token));
 }
