@@ -87,7 +87,7 @@ function uploadMediaFile(token, base64Data, fileName, mimeType, folderKey) {
 
 function getMediaFileDataUrl(token, fileUrlOrId) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ADMIN_BULETIN', 'PERUSAHAAN', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ADMIN_BULETIN', 'PERUSAHAAN', 'ALUMNI']);
     var raw = String(fileUrlOrId || '').trim();
     var match = raw.match(/\/d\/([a-zA-Z0-9_-]+)/);
     var fileId = match ? match[1] : raw;

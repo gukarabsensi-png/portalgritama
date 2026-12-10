@@ -48,7 +48,7 @@ function getArticles(token, publicOnly) {
     if (publicOnly) {
       rows = rows.filter(function (a) { return a.status === 'Published'; });
     } else {
-      requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU', 'SISWA']);
+      requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU', 'SISWA']);
     }
     rows.sort(function (a, b) {
       return String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''));
@@ -80,9 +80,9 @@ function incrementArticleViews(id) {
 
 function createArticle(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
     var judul = sanitizeText_(requireNonEmpty_(payload && payload.judul, 'Judul berita'));
-    var canPin = ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
+    var canPin = ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
     var status = (actor.role === 'PENULIS' || actor.role === 'GURU') && payload.status === 'Published'
       ? 'Menunggu persetujuan'
       : (payload && payload.status) || 'Draft';
@@ -122,7 +122,7 @@ function createArticle(token, payload) {
 
 function updateArticle(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
     var rows = readAllRows_('ARTICLES');
     var current = rows.filter(function (a) { return String(a.id) === String(id); })[0];
     if (!current) throw new Error('Artikel tidak ditemukan.');
@@ -130,7 +130,7 @@ function updateArticle(token, id, payload) {
       throw new Error('Anda hanya dapat mengubah artikel milik Anda sendiri.');
     }
 
-    var canPin = ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
+    var canPin = ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR'].indexOf(actor.role) !== -1;
     var patch = Object.assign({}, payload || {});
     if (patch.judul !== undefined) {
       patch.judul = sanitizeText_(patch.judul);
@@ -172,7 +172,7 @@ function updateArticle(token, id, payload) {
 
 function publishArticle(token, id, nextStatus, catatanEditor) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
     var rows = readAllRows_('ARTICLES');
     var current = rows.filter(function (a) { return String(a.id) === String(id); })[0];
     if (!current) throw new Error('Artikel tidak ditemukan.');
@@ -193,7 +193,7 @@ function publishArticle(token, id, nextStatus, catatanEditor) {
 
 function deleteArticle(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
     var rows = readAllRows_('ARTICLES');
     var target = rows.filter(function (a) { return String(a.id) === String(id); })[0];
     if (!target) throw new Error('Artikel tidak ditemukan.');
@@ -240,7 +240,7 @@ function getCategories() {
 
 function createCategory(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
     var nama = sanitizeText_(requireNonEmpty_(payload && payload.nama, 'Nama kategori'));
     var deskripsi = sanitizeText_((payload && payload.deskripsi) || '');
     var created = insertRow_('CATEGORIES', {
@@ -259,7 +259,7 @@ function createCategory(token, payload) {
 
 function deleteCategory(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
     deleteRowById_('CATEGORIES', id);
     logActivity_(actor, 'HAPUS_KATEGORI', 'Buletin', 'Menghapus kategori ID ' + id);
     return ok_(null, 'Kategori berhasil dihapus.');
@@ -276,7 +276,7 @@ function getTags() {
   }
 }
 
-var ANNOUNCEMENT_MANAGE_ROLES_ = ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'ADMIN_BKK'];
+var ANNOUNCEMENT_MANAGE_ROLES_ = ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'ADMIN_BKK'];
 var VALID_ANNOUNCEMENT_PRIORITY_ = ['Normal', 'Penting', 'Mendesak'];
 var VALID_ANNOUNCEMENT_STATUS_ = ['Published', 'Draft', 'Archived'];
 
@@ -445,7 +445,7 @@ function getGalleries(token, publicOnly) {
 
 function createGallery(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
     var judul = sanitizeText_(requireNonEmpty_(payload && payload.judul, 'Judul galeri'));
     var created = insertRow_('GALLERIES', {
       id: 'GAL-' + Utilities.getUuid().slice(0, 8),
@@ -469,7 +469,7 @@ function createGallery(token, payload) {
 
 function updateGallery(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
     var rows = readAllRows_('GALLERIES');
     var current = rows.filter(function (g) { return String(g.id) === String(id); })[0];
     if (!current) throw new Error('Item galeri tidak ditemukan.');
@@ -497,7 +497,7 @@ function updateGallery(token, id, payload) {
 
 function deleteGallery(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BULETIN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
     var rows = readAllRows_('GALLERIES');
     var target = rows.filter(function (g) { return String(g.id) === String(id); })[0];
     if (!target) throw new Error('Item galeri tidak ditemukan.');
@@ -508,3 +508,143 @@ function deleteGallery(token, id) {
     return fail_(e);
   }
 }
+
+function stripHtmlForShare_(html) {
+  return String(html || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractFirstImageUrlFromHtml_(html) {
+  var raw = String(html || '');
+  var match = raw.match(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+  if (!match) return '';
+  return sanitizeMediaOrPdfUrl_(match[1] || match[2] || match[3] || '');
+}
+
+function extractDriveFileIdFromUrl_(rawUrl) {
+  var item = String(rawUrl || '').trim();
+  if (!item) return '';
+  var m =
+    item.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+    item.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i) ||
+    item.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/i);
+  return m && m[1] ? m[1] : '';
+}
+
+function findPublishedArticleBySlug_(slug) {
+  var rawSlug = String(slug || '').trim();
+  if (!rawSlug) return null;
+  var decodedSlug = rawSlug;
+  try {
+    decodedSlug = decodeURIComponent(rawSlug).trim();
+  } catch (e) {
+    decodedSlug = rawSlug;
+  }
+  var targetLower = decodedSlug.toLowerCase();
+  var rows = readAllRows_('ARTICLES').map(hydrateArticle_).filter(function (a) {
+    return a.status === 'Published';
+  });
+
+  var exact = rows.filter(function (a) {
+    return String(a.slug || '').trim() === decodedSlug || String(a.slug || '').trim() === rawSlug;
+  })[0];
+  if (exact) return exact;
+
+  var ciMatch = rows.filter(function (a) {
+    return String(a.slug || '').trim().toLowerCase() === targetLower;
+  })[0];
+  if (ciMatch) return ciMatch;
+
+  var byTitleOrId = rows.filter(function (a) {
+    return generateSlug_(a.judul) === targetLower || String(a.id || '').trim() === decodedSlug;
+  })[0];
+  return byTitleOrId || null;
+}
+
+function getPublicArticleShareData(slug) {
+  try {
+    var schoolRes = typeof getSchoolSettings === 'function' ? getSchoolSettings() : null;
+    var school = schoolRes && schoolRes.success ? schoolRes.data : null;
+    var found = slug ? findPublishedArticleBySlug_(slug) : null;
+    var articleData = null;
+    if (found) {
+      articleData = {
+        id: found.id,
+        judul: found.judul,
+        slug: found.slug,
+        subjudul: found.subjudul || '',
+        gambarUtama: found.gambarUtama || '',
+        firstBodyImageUrl: extractFirstImageUrlFromHtml_(found.isiBerita || ''),
+        metaTitle: found.metaTitle || '',
+        metaDescription: found.metaDescription || '',
+        isiSnippet: stripHtmlForShare_(found.isiBerita || '').slice(0, 220),
+        tanggalPublikasi: found.tanggalPublikasi || '',
+        createdAt: found.createdAt || '',
+        penulisNama: found.penulisNama || ''
+      };
+    }
+    return ok_({ school: school, article: articleData });
+  } catch (e) {
+    return fail_(e);
+  }
+}
+
+function getPublicArticleShareImage(slug) {
+  try {
+    var found = slug ? findPublishedArticleBySlug_(slug) : null;
+    var schoolRes = typeof getSchoolSettings === 'function' ? getSchoolSettings() : null;
+    var school = schoolRes && schoolRes.success ? schoolRes.data : null;
+
+    var candidates = [];
+    if (found) {
+      if (found.gambarUtama) candidates.push(String(found.gambarUtama).trim());
+      var bodyImg = extractFirstImageUrlFromHtml_(found.isiBerita || '');
+      if (bodyImg) candidates.push(bodyImg);
+    }
+    if (school && school.logoUrl) candidates.push(String(school.logoUrl).trim());
+
+    var mediaRows = null;
+    for (var i = 0; i < candidates.length; i++) {
+      var candidate = candidates[i];
+      if (!candidate) continue;
+
+      var dataMatch = candidate.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+      if (dataMatch) {
+        return ok_({ mimeType: dataMatch[1], base64: dataMatch[2] });
+      }
+
+      var fileId = extractDriveFileIdFromUrl_(candidate);
+      if (fileId) {
+        if (!mediaRows) {
+          mediaRows = readAllRows_('MEDIA_FILES');
+        }
+        var meta = mediaRows.filter(function (m) {
+          return String(m.url || '').indexOf(fileId) !== -1;
+        })[0];
+        if (meta && (meta.isPrivate === true || meta.isPrivate === 'true' || CONFIG.PRIVATE_FOLDERS.indexOf(String(meta.folder || '')) !== -1)) {
+          continue;
+        }
+        try {
+          var file = DriveApp.getFileById(fileId);
+          var blob = file.getBlob();
+          var contentType = String(blob.getContentType() || '').toLowerCase();
+          var bytes = blob.getBytes();
+          if (contentType.indexOf('image/') === 0 && bytes && bytes.length > 0 && bytes.length <= 4 * 1024 * 1024) {
+            return ok_({
+              mimeType: contentType.split(';')[0].trim(),
+              base64: Utilities.base64Encode(bytes)
+            });
+          }
+        } catch (driveErr) {
+          // Lanjut ke kandidat berikutnya jika DriveApp gagal membaca file
+        }
+      }
+    }
+    return ok_(null);
+  } catch (e) {
+    return fail_(e);
+  }
+}
+

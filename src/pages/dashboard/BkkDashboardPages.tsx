@@ -121,7 +121,7 @@ export function BkkOverviewPage() {
   }, [adapter]);
 
   const role = session?.user.role;
-  const canManageBkk = role === 'SUPER_ADMIN' || role === 'ADMIN_BKK';
+  const canManageBkk = role === 'SUPER_ADMIN' || role === 'ADMIN_UTAMA' || role === 'ADMIN_BKK';
   const canManageSchedule = canManageBkk || role === 'PERUSAHAAN';
 
   const openCreateEventModal = () => {
@@ -1011,7 +1011,10 @@ export function CompaniesManagerPage() {
     load();
   }, [adapter, session?.user.companyId]);
 
-  const canCreate = session?.user.role === 'SUPER_ADMIN' || session?.user.role === 'ADMIN_BKK';
+  const canCreate =
+    session?.user.role === 'SUPER_ADMIN' ||
+    session?.user.role === 'ADMIN_UTAMA' ||
+    session?.user.role === 'ADMIN_BKK';
   const canEditCompany = canCreate || session?.user.role === 'PERUSAHAAN';
 
   const handleSave = async (e: React.FormEvent) => {
@@ -1299,8 +1302,8 @@ export function JobsManagerPage() {
   }, [adapter, session?.user.companyId]);
 
   const role = session?.user.role;
-  const canCreate = ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN'].includes(role || '');
-  const canVerify = role === 'SUPER_ADMIN' || role === 'ADMIN_BKK';
+  const canCreate = ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN'].includes(role || '');
+  const canVerify = role === 'SUPER_ADMIN' || role === 'ADMIN_UTAMA' || role === 'ADMIN_BKK';
   const isAlumniViewer = role === 'ALUMNI';
 
   const openCreateModal = () => {
@@ -1738,8 +1741,8 @@ export function ApplicationsManagerPage() {
 
   const role = session?.user.role || '';
   const isAlumni = role === 'ALUMNI';
-  const canManage = ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN'].includes(role);
-  const isBkkAdmin = role === 'SUPER_ADMIN' || role === 'ADMIN_BKK';
+  const canManage = ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN'].includes(role);
+  const isBkkAdmin = role === 'SUPER_ADMIN' || role === 'ADMIN_UTAMA' || role === 'ADMIN_BKK';
 
   const openManage = (app: JobApplication) => {
     setActiveApp(app);

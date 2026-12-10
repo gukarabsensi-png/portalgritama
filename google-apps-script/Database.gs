@@ -7,7 +7,7 @@ var SHEET_SCHEMAS = {
   USERS: ['id', 'nama', 'email', 'passwordHash', 'salt', 'role', 'status', 'avatarUrl', 'alumniId', 'companyId', 'failedAttempts', 'lockedUntil', 'createdAt', 'updatedAt'],
   ROLES: ['id', 'code', 'nama', 'deskripsi', 'permissionsJson', 'createdAt', 'updatedAt'],
   USER_ROLES: ['id', 'userId', 'roleCode', 'createdAt', 'updatedAt'],
-  SCHOOL_SETTINGS: ['id', 'namaSekolah', 'npsn', 'logoUrl', 'bannerUrl', 'alamat', 'email', 'telepon', 'website', 'kepalaSekolah', 'wakaHubinmas', 'kepalaBkk', 'pengelolaBuletin', 'visi', 'misiJson', 'kompetensiJurusanJson', 'warnaIdentitas', 'warnaAksenBkk', 'warnaAksenInfo', 'tagline', 'bkkAutoApproveCompanyJobs', 'bkkContactEmail', 'bkkContactWhatsapp', 'tracerActivePeriod', 'tracerAllowEdit', 'socialMediaJson', 'createdAt', 'updatedAt'],
+  SCHOOL_SETTINGS: ['id', 'namaSekolah', 'headline', 'heroHeadline', 'heroTagline', 'npsn', 'logoUrl', 'bannerUrl', 'alamat', 'email', 'telepon', 'website', 'kepalaSekolah', 'wakaHubinmas', 'kepalaBkk', 'pengelolaBuletin', 'visi', 'misiJson', 'kompetensiJurusanJson', 'warnaIdentitas', 'warnaAksenBkk', 'warnaAksenInfo', 'tagline', 'bkkAutoApproveCompanyJobs', 'bkkContactEmail', 'bkkContactWhatsapp', 'tracerActivePeriod', 'tracerAllowEdit', 'socialMediaJson', 'createdAt', 'updatedAt'],
   ARTICLES: ['id', 'judul', 'slug', 'subjudul', 'tipe', 'categoryId', 'tagIdsJson', 'gambarUtama', 'isiBerita', 'penulisId', 'penulisNama', 'editorId', 'tanggalPublikasi', 'metaTitle', 'metaDescription', 'status', 'catatanEditor', 'views', 'featured', 'createdAt', 'updatedAt'],
   CATEGORIES: ['id', 'nama', 'slug', 'deskripsi', 'status', 'createdAt', 'updatedAt'],
   TAGS: ['id', 'nama', 'slug', 'createdAt', 'updatedAt'],
@@ -209,6 +209,7 @@ function invalidateSheetCache_(sheetName) {
       keysToRemove.push(
         'CFG_SCHOOL_SETTINGS_V1',
         'CFG_SCHOOL_SETTINGS_V2',
+        'CFG_SCHOOL_SETTINGS_V3',
         'PUB_SNAP_V1_META',
         'PUB_SNAP_V2_META',
         'TRACER_STATS_ALL_V1',

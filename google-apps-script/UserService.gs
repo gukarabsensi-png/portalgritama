@@ -5,6 +5,7 @@
 
 var VALID_USER_ROLES_ = [
   'SUPER_ADMIN',
+  'ADMIN_UTAMA',
   'ADMIN_BULETIN',
   'EDITOR',
   'PENULIS',

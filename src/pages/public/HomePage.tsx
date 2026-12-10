@@ -125,8 +125,13 @@ export function HomePage() {
               >
                 {schoolSettings.namaSekolah}
               </h1>
-              <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                {schoolSettings.tagline}. Menghubungkan publikasi akademik, kemitraan industri BKK, dan rekam jejak alumni dalam satu portal terintegrasi.
+              <p className="text-base sm:text-xl font-semibold text-[#1E3A8A] dark:text-blue-300 leading-snug max-w-xl">
+                {(schoolSettings.heroHeadline || '').trim() ||
+                  'Menghubungkan Prestasi Akademik, Karir Industri & Jejaring Alumni'}
+              </p>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+                {(schoolSettings.heroTagline || '').trim() ||
+                  'Pusat publikasi resmi sekolah, lowongan kerja BKK terverifikasi, serta pendataan Tracer Study lulusan secara terpadu.'}
               </p>
             </div>
 

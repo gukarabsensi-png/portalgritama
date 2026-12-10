@@ -1,5 +1,6 @@
 export type UserRoleCode =
   | 'SUPER_ADMIN'
+  | 'ADMIN_UTAMA'
   | 'ADMIN_BULETIN'
   | 'EDITOR'
   | 'PENULIS'
@@ -105,6 +106,9 @@ export interface SocialMediaSettings {
 // 4. SCHOOL_SETTINGS
 export interface SchoolSettings extends BaseRecord {
   namaSekolah: string;
+  headline?: string;
+  heroHeadline?: string;
+  heroTagline?: string;
   npsn: string;
   logoUrl: string;
   bannerUrl?: string;

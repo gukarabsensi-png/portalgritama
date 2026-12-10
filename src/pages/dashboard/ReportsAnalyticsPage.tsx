@@ -267,20 +267,18 @@ export function ReportsAnalyticsPage() {
     }
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!stats) return;
     const todayStr = formatTanggalId(new Date().toISOString().slice(0, 10));
 
-    let activeSectionTitle = 'Rekapitulasi Data Laporan';
+    const activeSectionTitle = `Rekapitulasi Data Laporan (${reportTab.replace('_', ' ').toUpperCase()})`;
     let activeTableHeaders: string[] = [];
     let activeTableRows: Array<Array<string | number>> = [];
 
     if (reportTab === 'angkatan') {
-      activeSectionTitle = 'Rekapitulasi per Angkatan';
       activeTableHeaders = ['Tahun Lulus', 'Bekerja', 'Kuliah', 'Wirausaha', 'Mencari Kerja', 'Total'];
       activeTableRows = stats.byYear.map((y) => [y.tahun, y.bekerja, y.kuliah, y.wirausaha, y.mencari, y.total]);
     } else if (reportTab === 'jurusan') {
-      activeSectionTitle = 'Rekapitulasi per Jurusan';
       activeTableHeaders = ['Kompetensi Keahlian', 'Bekerja', 'Kuliah', 'Wirausaha', 'Mencari Kerja', 'Belum Terlacak'];
       activeTableRows = stats.byMajor.map((m) => [
         m.jurusan,
@@ -291,7 +289,6 @@ export function ReportsAnalyticsPage() {
         m.belumTerlacak,
       ]);
     } else if (reportTab === 'perusahaan') {
-      activeSectionTitle = 'Rekapitulasi Perusahaan Mitra';
       activeTableHeaders = ['Perusahaan Mitra', 'Bidang Usaha', 'Status Kemitraan', 'Alumni Bekerja'];
       activeTableRows = companyReportRows.map((c) => [
         c.namaPerusahaan,
@@ -300,7 +297,6 @@ export function ReportsAnalyticsPage() {
         c.jumlah,
       ]);
     } else {
-      activeSectionTitle = `Daftar Alumni (${reportTab.replace('_', ' ').toUpperCase()})`;
       activeTableHeaders = ['Nama Alumni', 'Tahun & Jurusan', 'Status', 'Instansi / Kampus / Usaha'];
       activeTableRows = filteredAlumniRows.map((a) => [
         a.namaLengkap,
@@ -312,7 +308,7 @@ export function ReportsAnalyticsPage() {
       ]);
     }
 
-    downloadTracerReportPdf({
+    await downloadTracerReportPdf({
       filename: `Laporan_Tracer_Study_${new Date().toISOString().slice(0, 10)}`,
       school: {
         namaSekolah: schoolSettings.namaSekolah,
@@ -327,7 +323,7 @@ export function ReportsAnalyticsPage() {
         kepalaBkk: schoolSettings.kepalaBkk,
       },
       printedDate: todayStr,
-      filterSummary: `Tahun: ${filters.tahunLulus} · Jurusan: ${filters.jurusan} · Periode: ${filters.periode}`,
+      filterSummary: `Filter Tahun: ${filters.tahunLulus} · Jurusan: ${filters.jurusan} · Periode: ${filters.periode}`,
       kpis: [
         {
           label: 'Total Alumni',
@@ -345,7 +341,7 @@ export function ReportsAnalyticsPage() {
           sub: `Employment: ${stats.employmentRate}%`,
         },
         {
-          label: 'Kuliah & Usaha',
+          label: 'Kuliah & Wirausaha',
           value: String(stats.studyingCount + stats.entrepreneurCount),
           sub: `Kuliah ${stats.studyingCount} · Usaha ${stats.entrepreneurCount}`,
         },
@@ -437,10 +433,9 @@ export function ReportsAnalyticsPage() {
           >
             <option value="ALL">Semua Status</option>
             <option value="Bekerja">Bekerja</option>
-            <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+            <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
             <option value="Berwirausaha">Berwirausaha</option>
-            <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-            <option value="Belum bekerja">Belum bekerja</option>
+            <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
             <option value="Belum terlacak">Belum terlacak</option>
           </select>
         </div>
@@ -867,7 +862,7 @@ export function ReportsAnalyticsPage() {
             {/* Printable A4 Sheet */}
             <div
               id="printable-report-sheet"
-              className="bg-white text-slate-900 rounded-xl border border-slate-200 shadow-2xl p-6 sm:p-10 space-y-6"
+              className="max-w-[794px] mx-auto bg-white text-slate-900 rounded-xl border border-slate-200 shadow-2xl p-6 sm:p-10 space-y-6"
             >
               {/* Kop Sekolah */}
               <div className="flex items-center gap-4 pb-4 border-b-4 border-double border-[#0F294A]">

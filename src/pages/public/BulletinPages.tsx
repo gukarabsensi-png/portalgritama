@@ -19,6 +19,7 @@ import { ShareButtons } from '../../components/common/ShareButtons';
 import { usePortal } from '../../context/PortalContext';
 import { Announcement, Article, ArticleType, Category, Comment, Gallery } from '../../types/portal';
 import { attemptBrowserPrint, downloadMagazinePdf } from '../../utils/exportUtils';
+import { APP_CONFIG } from '../../config/appConfig';
 import {
   formatTanggalId,
   generateSlug,
@@ -27,7 +28,12 @@ import {
   sanitizeUrl,
   stripHtml,
 } from '../../utils/security';
-import { applyDefaultSchoolMeta, updateDocumentMeta } from '../../utils/seo';
+import {
+  applyDefaultSchoolMeta,
+  extractFirstImageFromHtml,
+  resolveArticleShareImageUrl,
+  updateDocumentMeta,
+} from '../../utils/seo';
 
 export function ArticleListPage({
   pageTitle,
@@ -285,9 +291,36 @@ export function ArticleDetailPage() {
     }
   }, [article?.id]);
 
+  const isProdShareHost =
+    typeof window !== 'undefined' && APP_CONFIG.APP_MODE === 'PRODUCTION';
+
   const shareUrl =
     typeof window !== 'undefined' && article
-      ? `${window.location.origin}${window.location.pathname}#/berita/${article.slug}`
+      ? isProdShareHost
+        ? `${window.location.origin}/api/share?type=berita&slug=${encodeURIComponent(article.slug)}`
+        : `${window.location.origin}${window.location.pathname}#/berita/${article.slug}`
+      : '';
+
+  const shareImageUrl =
+    typeof window !== 'undefined' && article
+      ? resolveArticleShareImageUrl(
+          article.gambarUtama,
+          schoolSettings.logoUrl,
+          isProdShareHost
+            ? `${window.location.origin}/api/share?type=berita&slug=${encodeURIComponent(article.slug)}&img=1`
+            : undefined,
+          article.isiBerita
+        )
+      : '';
+
+  const previewShareImageUrl =
+    typeof window !== 'undefined' && article
+      ? resolveArticleShareImageUrl(
+          article.gambarUtama || extractFirstImageFromHtml(article.isiBerita),
+          schoolSettings.logoUrl,
+          undefined,
+          article.isiBerita
+        )
       : '';
 
   useEffect(() => {
@@ -299,7 +332,7 @@ export function ArticleDetailPage() {
     updateDocumentMeta({
       title: `${article.metaTitle || article.judul} — ${schoolSettings.namaSekolah}`,
       description: summaryText,
-      image: article.gambarUtama || schoolSettings.bannerUrl,
+      image: shareImageUrl,
       url: shareUrl,
       type: 'article',
       siteName: schoolSettings.namaSekolah,
@@ -308,6 +341,7 @@ export function ArticleDetailPage() {
         '@type': 'NewsArticle',
         headline: article.judul,
         description: summaryText,
+        ...(shareImageUrl ? { image: [shareImageUrl] } : {}),
         datePublished: article.tanggalPublikasi || article.createdAt,
         author: {
           '@type': 'Person',
@@ -322,7 +356,7 @@ export function ArticleDetailPage() {
     return () => {
       applyDefaultSchoolMeta(schoolSettings);
     };
-  }, [article, schoolSettings, shareUrl]);
+  }, [article, schoolSettings, shareUrl, shareImageUrl]);
 
   const handleComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -387,7 +421,11 @@ export function ArticleDetailPage() {
           </div>
           <ShareButtons
             url={shareUrl}
-            shareText={`Baca Media Gritama: ${article.judul} - Selengkapnya di: ${shareUrl}`}
+            shareText={`Baca ${schoolSettings.namaSekolah}: ${article.judul}\n\n${shareUrl}`}
+            title={article.judul}
+            description={article.subjudul || stripHtml(article.isiBerita).slice(0, 120)}
+            imageUrl={previewShareImageUrl || shareImageUrl}
+            shareFileUrl={shareImageUrl}
             compact
           />
         </div>
@@ -413,8 +451,13 @@ export function ArticleDetailPage() {
       <div className="max-w-2xl mx-auto">
         <ShareButtons
           url={shareUrl}
-          shareText={`Baca Media Gritama: ${article.judul} - Selengkapnya di: ${shareUrl}`}
+          shareText={`Baca ${schoolSettings.namaSekolah}: ${article.judul}\n\n${shareUrl}`}
           heading="Bagikan Berita Ini"
+          title={article.judul}
+          description={article.subjudul || stripHtml(article.isiBerita).slice(0, 140)}
+          imageUrl={previewShareImageUrl || shareImageUrl}
+          shareFileUrl={shareImageUrl}
+          showPreview
         />
       </div>
 

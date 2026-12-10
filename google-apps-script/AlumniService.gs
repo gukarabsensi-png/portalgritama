@@ -8,17 +8,18 @@ function normalizeAlumniWorkStatus_(val) {
   var cleaned = String(val).trim().toLowerCase();
   if (!cleaned) return '';
   if (cleaned === 'bekerja' || cleaned.indexOf('kerja') !== -1) {
-    if (cleaned.indexOf('mencari') !== -1 || cleaned.indexOf('cari') !== -1) return 'Mencari pekerjaan';
-    if (cleaned.indexOf('belum') !== -1) return 'Belum bekerja';
+    if (cleaned.indexOf('mencari') !== -1 || cleaned.indexOf('cari') !== -1 || cleaned.indexOf('belum') !== -1) {
+      return 'Mencari pekerjaan';
+    }
     return 'Bekerja';
   }
   if (cleaned.indexOf('kuliah') !== -1 || cleaned.indexOf('studi') !== -1 || cleaned.indexOf('pendidikan') !== -1) {
     return 'Melanjutkan pendidikan';
   }
   if (cleaned.indexOf('wirausaha') !== -1 || cleaned.indexOf('usaha') !== -1) return 'Berwirausaha';
-  if (cleaned.indexOf('cari') !== -1) return 'Mencari pekerjaan';
-  if (cleaned.indexOf('belum') !== -1) return 'Belum bekerja';
-  if (cleaned.indexOf('lain') !== -1) return 'Status lainnya';
+  if (cleaned.indexOf('cari') !== -1 || cleaned.indexOf('belum') !== -1 || cleaned.indexOf('lain') !== -1) {
+    return 'Mencari pekerjaan';
+  }
   return String(val).trim();
 }
 
@@ -117,7 +118,7 @@ function syncStudyToEducation_(alumniObj, institusi, programStudi, jenjang) {
 
 function getAlumni(token) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     var rows = readAllRows_('ALUMNI').map(hydrateAlumni_);
     if (actor.role === 'ALUMNI') {
       rows = rows.filter(function (a) { return String(a.id) === String(actor.alumniId); });
@@ -195,7 +196,7 @@ function registerAlumni(payload) {
 
 function verifyAlumni(token, id, status, catatan) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var existing = readAllRows_('ALUMNI').filter(function (a) { return String(a.id) === String(id); })[0];
     if (!existing) throw new Error('Data alumni tidak ditemukan.');
     var hydrated = hydrateAlumni_(existing);
@@ -248,7 +249,7 @@ function sanitizeAlumniAssetUrl_(url) {
 
 function updateAlumniProfile(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     if (actor.role === 'ALUMNI' && String(actor.alumniId) !== String(id)) {
       throw new Error('Anda hanya dapat mengubah profil Anda sendiri.');
     }
@@ -309,7 +310,7 @@ function updateAlumniProfile(token, id, payload) {
 
 function bulkImportAlumni(token, rows, options) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new Error('Data impor alumni kosong.');
     }
@@ -601,7 +602,7 @@ function resolveMatchedCompany_(companyId, companyName) {
 
 function createAlumni(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var nisn = requireNonEmpty_(payload.nisn, 'NISN');
     var nis = String(payload.nis || '').trim() || nisn;
     var nama = sanitizeText_(requireNonEmpty_(payload.namaLengkap, 'Nama lengkap'));
@@ -667,7 +668,7 @@ function createAlumni(token, payload) {
 
 function updateAlumni(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var currentRaw = readAllRows_('ALUMNI').filter(function (a) { return String(a.id) === String(id); })[0];
     if (!currentRaw) throw new Error('Data alumni tidak ditemukan.');
     var current = hydrateAlumni_(currentRaw);
@@ -725,7 +726,7 @@ function updateAlumni(token, id, payload) {
 
 function addAlumniEducation(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     if (actor.role === 'ALUMNI' && String(actor.alumniId) !== String(payload && payload.alumniId)) {
       throw new Error('Akses ditolak.');
     }
@@ -791,7 +792,7 @@ function addAlumniEducation(token, payload) {
 
 function addAlumniEmployment(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     if (actor.role === 'ALUMNI' && String(actor.alumniId) !== String(payload && payload.alumniId)) {
       throw new Error('Akses ditolak.');
     }
@@ -816,7 +817,7 @@ function addAlumniEmployment(token, payload) {
 
 function updateAlumniEmploymentStatusByBkk(token, alumniId, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var existingRaw = readAllRows_('ALUMNI').filter(function (a) { return String(a.id) === String(alumniId); })[0];
     if (!existingRaw) throw new Error('Data alumni tidak ditemukan.');
     var existing = hydrateAlumni_(existingRaw);
@@ -857,7 +858,7 @@ function updateAlumniEmploymentStatusByBkk(token, alumniId, payload) {
 
 function deleteAlumni(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     deleteRowById_('ALUMNI', id);
     ['TRACER_STUDY', 'ALUMNI_EDUCATION', 'ALUMNI_EMPLOYMENT', 'JOB_APPLICATIONS', 'EVENT_REGISTRATIONS'].forEach(function (sh) {
       readAllRows_(sh).forEach(function (r) {
@@ -873,7 +874,7 @@ function deleteAlumni(token, id) {
 
 function deleteAllAlumni(token) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     ['ALUMNI', 'TRACER_STUDY', 'ALUMNI_EDUCATION', 'ALUMNI_EMPLOYMENT', 'JOB_APPLICATIONS', 'EVENT_REGISTRATIONS'].forEach(function (name) {
       var sh = getOrCreateSheet_(name);
       if (sh && sh.getLastRow() > 1) {

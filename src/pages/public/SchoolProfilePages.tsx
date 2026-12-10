@@ -48,8 +48,13 @@ export function SchoolProfilePage() {
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F294A] dark:text-white">
                 {schoolSettings.namaSekolah}
               </h1>
+              {schoolSettings.headline && (
+                <p className="text-sm sm:text-base font-semibold text-[#1E3A8A] dark:text-blue-300 mt-1">
+                  {schoolSettings.headline}
+                </p>
+              )}
               {schoolSettings.tagline && (
-                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{schoolSettings.tagline}</p>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">{schoolSettings.tagline}</p>
               )}
             </div>
           </div>
@@ -140,9 +145,19 @@ export function ContactPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
-          <h1 className="font-display text-2xl font-bold text-[#0F294A] dark:text-white">
-            Hubungi {schoolSettings.namaSekolah}
-          </h1>
+          <div className="space-y-1">
+            <h1 className="font-display text-2xl font-bold text-[#0F294A] dark:text-white">
+              Hubungi {schoolSettings.namaSekolah}
+            </h1>
+            {schoolSettings.headline && (
+              <p className="text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-300">
+                {schoolSettings.headline}
+              </p>
+            )}
+            {schoolSettings.tagline && (
+              <p className="text-xs text-slate-600 dark:text-slate-300">{schoolSettings.tagline}</p>
+            )}
+          </div>
           <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300">
             {schoolSettings.alamat && (
               <div className="flex items-start gap-3">

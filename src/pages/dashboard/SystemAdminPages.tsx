@@ -41,6 +41,7 @@ import {
 
 const ALL_ROLES: UserRoleCode[] = [
   'SUPER_ADMIN',
+  'ADMIN_UTAMA',
   'ADMIN_BULETIN',
   'EDITOR',
   'PENULIS',
@@ -988,7 +989,10 @@ const asText = (val: unknown, fallback = ''): string => {
 const normalizeSchoolSettingsForm = (s: SchoolSettings): SchoolSettings => ({
   ...s,
   namaSekolah: asText(s.namaSekolah),
+  headline: asText(s.headline),
   tagline: asText(s.tagline),
+  heroHeadline: asText(s.heroHeadline),
+  heroTagline: asText(s.heroTagline),
   npsn: asText(s.npsn),
   alamat: asText(s.alamat),
   email: asText(s.email),
@@ -1080,9 +1084,20 @@ export function SchoolSettingsPage() {
   ) => {
     setForm((prev) => {
       const prevSocial = prev.socialMedia || normalizeSocialMediaSettings(schoolSettings.socialMedia);
+      const prevWa = prevSocial.whatsapp;
+      const nextPatch = { ...patch };
+      if (patch.number !== undefined && patch.enabled === undefined) {
+        const hadNumber = Boolean(String(prevWa.number || '').trim());
+        const hasNextNumber = Boolean(String(patch.number || '').trim());
+        if (!hadNumber && hasNextNumber) {
+          nextPatch.enabled = true;
+        } else if (hadNumber && !hasNextNumber) {
+          nextPatch.enabled = false;
+        }
+      }
       const nextWa = {
-        ...prevSocial.whatsapp,
-        ...patch,
+        ...prevWa,
+        ...nextPatch,
       };
       const check = validateWhatsappNumber(nextWa.number);
       setSocialErrors((errPrev) => {
@@ -1162,6 +1177,10 @@ export function SchoolSettingsPage() {
       const res = await adapter.updateSchoolSettings({
         ...form,
         namaSekolah: asText(form.namaSekolah).trim(),
+        headline: asText(form.headline).trim(),
+        tagline: asText(form.tagline).trim(),
+        heroHeadline: asText(form.heroHeadline).trim(),
+        heroTagline: asText(form.heroTagline).trim(),
         npsn: asText(form.npsn).trim(),
         telepon: asText(form.telepon).trim(),
         bkkContactWhatsapp: asText(form.bkkContactWhatsapp).trim(),
@@ -1304,9 +1323,53 @@ export function SchoolSettingsPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
+          <div className="sm:col-span-2">
             <label className="block text-xs font-medium mb-1">Nama Sekolah *</label>
             <input type="text" required value={form.namaSekolah ?? ''} onChange={(e) => setForm({ ...form, namaSekolah: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Headline Header (Samping Logo)</label>
+            <input
+              type="text"
+              placeholder="Contoh: Portal Berita, Informasi Sekolah & Pusat Karir Vokasi"
+              value={form.headline ?? ''}
+              onChange={(e) => setForm({ ...form, headline: e.target.value })}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">Baris tengah di samping logo sekolah (tampil penuh).</p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Tagline Header (Samping Logo)</label>
+            <input
+              type="text"
+              placeholder="Contoh: Cerdas, Terampil, Berkarakter & Siap Kerja"
+              value={form.tagline ?? ''}
+              onChange={(e) => setForm({ ...form, tagline: e.target.value })}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">Baris bawah di samping logo sekolah (tampil penuh).</p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Headline Beranda (Hero Utama)</label>
+            <input
+              type="text"
+              placeholder="Menghubungkan Prestasi Akademik, Karir Industri & Jejaring Alumni"
+              value={form.heroHeadline ?? ''}
+              onChange={(e) => setForm({ ...form, heroHeadline: e.target.value })}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">Tampil khusus di bagian atas halaman Beranda (berbeda dari header).</p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Tagline Beranda (Hero Utama)</label>
+            <input
+              type="text"
+              placeholder="Pusat publikasi resmi sekolah, lowongan kerja BKK & Tracer Study terpadu."
+              value={form.heroTagline ?? ''}
+              onChange={(e) => setForm({ ...form, heroTagline: e.target.value })}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">Tampil tepat di bawah Headline Beranda pada halaman utama.</p>
           </div>
           <div>
             <label className="block text-xs font-medium mb-1">NPSN *</label>
@@ -1327,6 +1390,9 @@ export function SchoolSettingsPage() {
           <div>
             <label className="block text-xs font-medium mb-1">WhatsApp Layanan BKK</label>
             <input type="text" value={form.bkkContactWhatsapp ?? ''} onChange={(e) => setForm({ ...form, bkkContactWhatsapp: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Untuk tombol melayang (Floating WhatsApp) di halaman publik, isi bagian <strong>WhatsApp Admin / Humas</strong> di bawah.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-medium mb-1">Website</label>
@@ -1492,16 +1558,31 @@ export function SchoolSettingsPage() {
                     </p>
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                   <input
                     type="checkbox"
                     checked={Boolean(socialState.whatsapp?.enabled)}
                     onChange={(e) => updateWhatsappConfig({ enabled: e.target.checked })}
                     className="rounded border-slate-300 text-[#15803D] focus:ring-[#15803D]"
                   />
-                  <span>{socialState.whatsapp?.enabled ? 'Aktifkan Tombol WhatsApp' : 'Nonaktif'}</span>
+                  <span className={socialState.whatsapp?.enabled ? 'text-[#15803D] dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}>
+                    {socialState.whatsapp?.enabled ? 'Aktif (Tampil di Web)' : 'Aktifkan Tombol WhatsApp'}
+                  </span>
                 </label>
               </div>
+
+              {Boolean(socialState.whatsapp?.number?.trim()) && !socialState.whatsapp?.enabled && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+                  <span>Nomor WhatsApp sudah diisi, tetapi status tombol masih <strong>Nonaktif</strong> sehingga belum tampil di halaman publik.</span>
+                  <button
+                    type="button"
+                    onClick={() => updateWhatsappConfig({ enabled: true })}
+                    className="px-2.5 py-1 rounded bg-amber-600 text-white font-semibold hover:bg-amber-700 whitespace-nowrap"
+                  >
+                    Aktifkan Sekarang
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1520,7 +1601,8 @@ export function SchoolSettingsPage() {
                           : 'border-slate-200 dark:border-slate-700'
                       }`}
                     />
-                    {!socialState.whatsapp?.number && asText(form.bkkContactWhatsapp).trim() && (
+                    {asText(form.bkkContactWhatsapp).trim() &&
+                      socialState.whatsapp?.number !== asText(form.bkkContactWhatsapp).trim() && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1537,7 +1619,7 @@ export function SchoolSettingsPage() {
                     {socialState.whatsapp?.number && (
                       <button
                         type="button"
-                        onClick={() => updateWhatsappConfig({ number: '' })}
+                        onClick={() => updateWhatsappConfig({ number: '', enabled: false })}
                         className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 whitespace-nowrap"
                       >
                         Kosongkan

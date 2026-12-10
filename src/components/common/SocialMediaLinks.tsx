@@ -162,7 +162,7 @@ export function FloatingWhatsAppButton({
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`Hubungi ${activeWa.label} melalui WhatsApp`}
-      className="fixed bottom-5 right-5 z-30 no-print inline-flex items-center gap-2.5 h-11 px-4 rounded-xl bg-[#15803D] hover:bg-emerald-800 text-white shadow-lg border border-emerald-600/40 transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+      className="fixed bottom-5 right-5 z-40 no-print inline-flex items-center gap-2.5 h-11 px-4 rounded-xl bg-[#15803D] hover:bg-emerald-800 text-white shadow-xl border border-emerald-600/40 transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
     >
       <SocialPlatformIcon platform="whatsapp" className="w-5 h-5 shrink-0" />
       <span className="hidden sm:inline text-xs font-semibold whitespace-nowrap">

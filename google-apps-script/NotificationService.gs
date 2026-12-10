@@ -40,7 +40,7 @@ function getNotifications(token) {
       return (
         String(n.targetUserId) === String(actor.id) ||
         String(n.targetRole) === String(actor.role) ||
-        (actor.role === 'SUPER_ADMIN' && Boolean(n.targetRole))
+        ((actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_UTAMA') && Boolean(n.targetRole))
       );
     }).map(function (n) {
       var copy = Object.assign({}, n);

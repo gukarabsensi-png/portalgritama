@@ -60,6 +60,7 @@ import {
 
 const VALID_USER_ROLES: UserRoleCode[] = [
   'SUPER_ADMIN',
+  'ADMIN_UTAMA',
   'ADMIN_BULETIN',
   'EDITOR',
   'PENULIS',
@@ -102,8 +103,6 @@ const VALID_ALUMNI_WORK_STATUSES: AlumniWorkStatus[] = [
   'Melanjutkan pendidikan',
   'Berwirausaha',
   'Mencari pekerjaan',
-  'Belum bekerja',
-  'Status lainnya',
 ];
 
 function normalizeAlumniWorkStatus(val?: string): AlumniWorkStatus | undefined {
@@ -121,9 +120,9 @@ function normalizeAlumniWorkStatus(val?: string): AlumniWorkStatus | undefined {
     return 'Melanjutkan pendidikan';
   }
   if (cleaned === 'wirausaha' || cleaned.includes('usaha')) return 'Berwirausaha';
-  if (cleaned.includes('cari')) return 'Mencari pekerjaan';
-  if (cleaned.includes('belum')) return 'Belum bekerja';
-  if (cleaned.includes('lain')) return 'Status lainnya';
+  if (cleaned.includes('cari') || cleaned.includes('belum') || cleaned.includes('lain')) {
+    return 'Mencari pekerjaan';
+  }
   if (cleaned.includes('kerja')) return 'Bekerja';
   return undefined;
 }
@@ -463,9 +462,28 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateSchoolSettings(payload: Partial<SchoolSettings>): Promise<ApiResponse<SchoolSettings>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
+      let safePayload: Partial<SchoolSettings> = { ...payload };
+      if (actor.role !== 'SUPER_ADMIN') {
+        const restrictedPatch: Partial<SchoolSettings> = {};
+        if (payload.tracerActivePeriod !== undefined) {
+          const cleanPeriod = String(payload.tracerActivePeriod).trim();
+          if (!cleanPeriod) {
+            throw new Error('Periode Tracer Study aktif wajib diisi.');
+          }
+          restrictedPatch.tracerActivePeriod = cleanPeriod;
+        }
+        if (payload.tracerAllowEdit !== undefined) {
+          restrictedPatch.tracerAllowEdit = Boolean(payload.tracerAllowEdit);
+        }
+        if (Object.keys(restrictedPatch).length === 0) {
+          throw new Error('Hanya Super Admin yang berhak mengubah pengaturan identitas dan sistem sekolah.');
+        }
+        safePayload = restrictedPatch;
+      }
+
       let nextSocial = this.db.schoolSettings.socialMedia;
-      if (payload.socialMedia !== undefined) {
+      if (safePayload.socialMedia !== undefined) {
         const platforms: Array<{ key: 'instagram' | 'facebook' | 'youtube' | 'tiktok'; label: string }> = [
           { key: 'instagram', label: 'Instagram' },
           { key: 'facebook', label: 'Facebook' },
@@ -473,22 +491,22 @@ export class MockDataAdapter implements PortalDataAdapter {
           { key: 'tiktok', label: 'TikTok' },
         ];
         for (const p of platforms) {
-          const check = validateSocialUrl(payload.socialMedia[p.key]?.url || '', p.label);
+          const check = validateSocialUrl(safePayload.socialMedia[p.key]?.url || '', p.label);
           if (!check.valid) throw new Error(check.error);
         }
-        const waCheck = validateWhatsappNumber(payload.socialMedia.whatsapp?.number || '');
+        const waCheck = validateWhatsappNumber(safePayload.socialMedia.whatsapp?.number || '');
         if (!waCheck.valid) throw new Error(waCheck.error);
-        nextSocial = normalizeSocialMediaSettings(payload.socialMedia);
+        nextSocial = normalizeSocialMediaSettings(safePayload.socialMedia);
       }
 
       this.db.schoolSettings = {
         ...this.db.schoolSettings,
-        ...payload,
-        logoUrl: payload.logoUrl !== undefined ? sanitizeUrl(payload.logoUrl) : this.db.schoolSettings.logoUrl,
-        bannerUrl: payload.bannerUrl !== undefined ? sanitizeUrl(payload.bannerUrl) : this.db.schoolSettings.bannerUrl,
+        ...safePayload,
+        logoUrl: safePayload.logoUrl !== undefined ? sanitizeUrl(safePayload.logoUrl) : this.db.schoolSettings.logoUrl,
+        bannerUrl: safePayload.bannerUrl !== undefined ? sanitizeUrl(safePayload.bannerUrl) : this.db.schoolSettings.bannerUrl,
         kompetensiJurusan:
-          payload.kompetensiJurusan !== undefined
-            ? Array.from(new Set(payload.kompetensiJurusan.map((j) => j.trim()).filter(Boolean)))
+          safePayload.kompetensiJurusan !== undefined
+            ? Array.from(new Set(safePayload.kompetensiJurusan.map((j) => j.trim()).filter(Boolean)))
             : this.db.schoolSettings.kompetensiJurusan,
         socialMedia: normalizeSocialMediaSettings(nextSocial),
         updatedAt: nowIso(),
@@ -529,7 +547,7 @@ export class MockDataAdapter implements PortalDataAdapter {
         cloned.jobVacancies.filter((j) => j.companyId === viewer.companyId).map((j) => j.id)
       );
       cloned.jobApplications = cloned.jobApplications.filter((a) => companyJobs.has(a.jobId));
-    } else if (viewer.role !== 'ADMIN_BKK' && viewer.role !== 'SUPER_ADMIN') {
+    } else if (viewer.role !== 'ADMIN_BKK' && viewer.role !== 'ADMIN_UTAMA' && viewer.role !== 'SUPER_ADMIN') {
       cloned.jobApplications = [];
     }
     return { success: true, data: cloned };
@@ -558,9 +576,13 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createArticle(payload: Omit<Article, 'id' | 'createdAt' | 'updatedAt' | 'views'>): Promise<ApiResponse<Article>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
       if (!payload.judul.trim()) return { success: false, error: 'Judul berita wajib diisi.' };
-      const canPin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BULETIN' || actor.role === 'EDITOR';
+      const canPin =
+        actor.role === 'SUPER_ADMIN' ||
+        actor.role === 'ADMIN_UTAMA' ||
+        actor.role === 'ADMIN_BULETIN' ||
+        actor.role === 'EDITOR';
       const initialStatus: ArticleStatus =
         actor.role === 'PENULIS' || actor.role === 'GURU'
           ? payload.status === 'Published'
@@ -602,14 +624,18 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateArticle(id: string, payload: Partial<Article>): Promise<ApiResponse<Article>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU']);
       const idx = this.db.articles.findIndex((a) => a.id === id);
       if (idx === -1) return { success: false, error: 'Artikel tidak ditemukan.' };
       const current = this.db.articles[idx];
       if ((actor.role === 'PENULIS' || actor.role === 'GURU') && current.penulisId !== actor.id) {
         return { success: false, error: 'Anda hanya dapat mengubah artikel milik Anda sendiri.' };
       }
-      const canPin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BULETIN' || actor.role === 'EDITOR';
+      const canPin =
+        actor.role === 'SUPER_ADMIN' ||
+        actor.role === 'ADMIN_UTAMA' ||
+        actor.role === 'ADMIN_BULETIN' ||
+        actor.role === 'EDITOR';
       const nextStatus =
         (actor.role === 'PENULIS' || actor.role === 'GURU') && payload.status === 'Published'
           ? 'Menunggu persetujuan'
@@ -644,7 +670,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async publishArticle(id: string, nextStatus: ArticleStatus, catatanEditor?: string): Promise<ApiResponse<Article>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
       const article = this.db.articles.find((a) => a.id === id);
       if (!article) return { success: false, error: 'Artikel tidak ditemukan.' };
       if (nextStatus === 'Published' && article.featured) {
@@ -667,7 +693,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteArticle(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
       this.db.articles = this.db.articles.filter((a) => a.id !== id);
       this.logActivity('HAPUS_ARTIKEL', 'Buletin', `Menghapus artikel ID ${id}.`);
       this.persist();
@@ -704,7 +730,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createCategory(payload: { nama: string; deskripsi: string }): Promise<ApiResponse<Category>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR']);
       const cat: Category = {
         id: makeId('CAT'),
         nama: payload.nama.trim(),
@@ -725,7 +751,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteCategory(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
       this.db.categories = this.db.categories.filter((c) => c.id !== id);
       this.persist();
       return { success: true, data: null };
@@ -883,7 +909,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createGallery(payload: Omit<Gallery, 'id' | 'createdAt' | 'updatedAt'>): Promise<ApiResponse<Gallery>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
       const judul = (payload.judul || '').trim();
       if (!judul) return { success: false, error: 'Judul media galeri wajib diisi.' };
       const created: Gallery = {
@@ -912,7 +938,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateGallery(id: string, payload: Partial<Gallery>): Promise<ApiResponse<Gallery>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
       const idx = this.db.galleries.findIndex((g) => g.id === id);
       if (idx === -1) return { success: false, error: 'Item galeri tidak ditemukan.' };
       const current = this.db.galleries[idx];
@@ -956,7 +982,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteGallery(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BULETIN']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN']);
       const target = this.db.galleries.find((g) => g.id === id);
       if (!target) return { success: false, error: 'Item galeri tidak ditemukan.' };
       this.db.galleries = this.db.galleries.filter((g) => g.id !== id);
@@ -977,7 +1003,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createCompany(payload: Omit<Company, 'id' | 'createdAt' | 'updatedAt'>): Promise<ApiResponse<Company>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const created: Company = {
         ...payload,
         id: makeId('CMP'),
@@ -998,7 +1024,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateCompany(id: string, payload: Partial<Company>): Promise<ApiResponse<Company>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       if (actor.role === 'PERUSAHAAN' && actor.companyId !== id) {
         return { success: false, error: 'Anda hanya dapat mengubah profil perusahaan Anda sendiri.' };
       }
@@ -1032,7 +1058,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteCompany(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       this.db.companies = this.db.companies.filter((c) => c.id !== id);
       this.logActivity('HAPUS_PERUSAHAAN', 'BKK', `Menghapus perusahaan ID ${id}.`);
       this.persist();
@@ -1085,7 +1111,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createJobVacancy(payload: Omit<JobVacancy, 'id' | 'createdAt' | 'updatedAt'>): Promise<ApiResponse<JobVacancy>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       // Lowongan yang dikirim perusahaan harus diverifikasi Admin BKK sebelum diterbitkan
       let enforcedStatus =
         actor.role === 'PERUSAHAAN' && !this.db.schoolSettings.bkkAutoApproveCompanyJobs
@@ -1139,7 +1165,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateJobVacancy(id: string, payload: Partial<JobVacancy>): Promise<ApiResponse<JobVacancy>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const idx = this.db.jobVacancies.findIndex((j) => j.id === id);
       if (idx === -1) return { success: false, error: 'Lowongan tidak ditemukan.' };
       const existing = this.db.jobVacancies[idx];
@@ -1190,7 +1216,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async verifyJobVacancy(id: string, approve: boolean, catatan?: string): Promise<ApiResponse<JobVacancy>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const job = this.db.jobVacancies.find((j) => j.id === id);
       if (!job) return { success: false, error: 'Lowongan tidak ditemukan.' };
       const deadlinePassed = isJobDeadlinePassed(job.batasAkhir);
@@ -1222,7 +1248,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteJobVacancy(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const existing = this.db.jobVacancies.find((j) => j.id === id);
       if (!existing) return { success: false, error: 'Lowongan tidak ditemukan.' };
       if (actor.role === 'PERUSAHAAN' && existing.companyId !== actor.companyId) {
@@ -1249,7 +1275,7 @@ export class MockDataAdapter implements PortalDataAdapter {
           this.db.jobVacancies.filter((j) => j.companyId === actor.companyId).map((j) => j.id)
         );
         list = list.filter((a) => companyJobs.has(a.jobId));
-      } else if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_BKK') {
+      } else if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_UTAMA' && actor.role !== 'ADMIN_BKK') {
         list = [];
       }
       return { success: true, data: structuredClone(list) };
@@ -1372,7 +1398,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<JobApplication>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const app = this.db.jobApplications.find((a) => a.id === id);
       if (!app) return { success: false, error: 'Data lamaran tidak ditemukan.' };
 
@@ -1380,9 +1406,9 @@ export class MockDataAdapter implements PortalDataAdapter {
       if (catatanAdmin !== undefined) app.catatanAdmin = catatanAdmin;
       if (buktiPenyaluran !== undefined) app.buktiPenyaluran = buktiPenyaluran;
 
-      // Hanya jika Admin BKK/Super Admin memverifikasi penyaluran dengan status Diterima -> sinkronkan ke tabel ALUMNI tunggal
+      // Hanya jika Admin BKK/Admin Utama/Super Admin memverifikasi penyaluran dengan status Diterima -> sinkronkan ke tabel ALUMNI tunggal
       if (
-        (actor.role === 'ADMIN_BKK' || actor.role === 'SUPER_ADMIN') &&
+        (actor.role === 'ADMIN_BKK' || actor.role === 'ADMIN_UTAMA' || actor.role === 'SUPER_ADMIN') &&
         statusSeleksi === 'Diterima' &&
         verifikasiPenyaluran
       ) {
@@ -1442,7 +1468,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteJobApplication(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const target = this.db.jobApplications.find((a) => a.id === id);
       if (!target) return { success: false, error: 'Data lamaran tidak ditemukan.' };
       this.db.jobApplications = this.db.jobApplications.filter((a) => a.id !== id);
@@ -1468,7 +1494,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<CareerEvent>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const created: CareerEvent = {
         ...payload,
         id: makeId('EVT'),
@@ -1488,7 +1514,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateCareerEvent(id: string, payload: Partial<CareerEvent>): Promise<ApiResponse<CareerEvent>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const idx = this.db.careerEvents.findIndex((evt) => evt.id === id);
       if (idx === -1) return { success: false, error: 'Agenda karir tidak ditemukan.' };
       const existing = this.db.careerEvents[idx];
@@ -1513,7 +1539,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteCareerEvent(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const target = this.db.careerEvents.find((evt) => evt.id === id);
       if (!target) return { success: false, error: 'Agenda karir tidak ditemukan.' };
       this.db.careerEvents = this.db.careerEvents.filter((evt) => evt.id !== id);
@@ -1564,7 +1590,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<RecruitmentSchedule>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const targetCompanyId =
         actor.role === 'PERUSAHAAN' ? actor.companyId || payload.companyId : payload.companyId;
       const comp = this.db.companies.find((c) => c.id === targetCompanyId);
@@ -1595,7 +1621,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<RecruitmentSchedule>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const idx = this.db.recruitmentSchedules.findIndex((s) => s.id === id);
       if (idx === -1) return { success: false, error: 'Jadwal rekrutmen tidak ditemukan.' };
       const existing = this.db.recruitmentSchedules[idx];
@@ -1628,7 +1654,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteRecruitmentSchedule(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
       const target = this.db.recruitmentSchedules.find((s) => s.id === id);
       if (!target) return { success: false, error: 'Jadwal rekrutmen tidak ditemukan.' };
       if (actor.role === 'PERUSAHAAN' && target.companyId !== actor.companyId) {
@@ -1650,7 +1676,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async getAlumni(): Promise<ApiResponse<Alumni[]>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       if (actor.role === 'ALUMNI') {
         const own = this.db.alumni.filter((a) => a.id === actor.alumniId);
         return { success: true, data: structuredClone(own) };
@@ -2040,7 +2066,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async createAlumni(payload: AdminAlumniUpsertPayload): Promise<ApiResponse<Alumni>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const nama = payload.namaLengkap.trim();
       const nisn = payload.nisn.trim();
       const nis = (payload.nis || '').trim() || nisn;
@@ -2168,7 +2194,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateAlumni(id: string, payload: AdminAlumniUpsertPayload): Promise<ApiResponse<Alumni>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const idx = this.db.alumni.findIndex((a) => a.id === id);
       if (idx === -1) return { success: false, error: 'Data alumni tidak ditemukan.' };
       const current = this.db.alumni[idx];
@@ -2293,7 +2319,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteAlumni(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const target = this.db.alumni.find((a) => a.id === id);
       if (!target) return { success: false, error: 'Data alumni tidak ditemukan.' };
 
@@ -2320,7 +2346,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteAllAlumni(): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const count = this.db.alumni.length;
       const alumniUserIds = new Set(
         this.db.users.filter((u) => u.role === 'ALUMNI').map((u) => u.id)
@@ -2357,7 +2383,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<BulkAlumniImportResult>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       if (!Array.isArray(rows) || rows.length === 0) {
         return { success: false, error: 'Tidak ada baris data alumni yang valid untuk diimpor.' };
       }
@@ -2518,7 +2544,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async verifyAlumni(id: string, status: Alumni['verifikasiStatus'], catatan?: string): Promise<ApiResponse<Alumni>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const alumni = this.db.alumni.find((a) => a.id === id);
       if (!alumni) return { success: false, error: 'Data alumni tidak ditemukan.' };
       alumni.verifikasiStatus = status;
@@ -2551,7 +2577,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async updateAlumniProfile(id: string, payload: Partial<Alumni>): Promise<ApiResponse<Alumni>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       if (actor.role === 'ALUMNI' && actor.alumniId !== id) {
         return { success: false, error: 'Anda hanya dapat mengubah profil Anda sendiri.' };
       }
@@ -2649,7 +2675,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<AlumniEducation>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       if (actor.role === 'ALUMNI' && actor.alumniId !== payload.alumniId) {
         return { success: false, error: 'Akses ditolak.' };
       }
@@ -2717,7 +2743,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<AlumniEmployment>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       if (actor.role === 'ALUMNI' && actor.alumniId !== payload.alumniId) {
         return { success: false, error: 'Akses ditolak.' };
       }
@@ -2742,7 +2768,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<Alumni>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const alumni = this.db.alumni.find((a) => a.id === alumniId);
       if (!alumni) return { success: false, error: 'Data alumni tidak ditemukan.' };
       const normalizedStatus = normalizeAlumniWorkStatus(payload.statusBaru) || payload.statusBaru;
@@ -2793,7 +2819,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async getTracerStudies(): Promise<ApiResponse<TracerStudy[]>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       if (actor.role === 'ALUMNI') {
         return {
           success: true,
@@ -2860,12 +2886,19 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<TracerStudy>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       const alumni = this.db.alumni.find((a) => a.id === payload.alumniId);
       if (!alumni) return { success: false, error: 'Data alumni tidak ditemukan.' };
       if (actor.role === 'ALUMNI' && actor.alumniId !== alumni.id) {
         return { success: false, error: 'Anda hanya dapat mengisi tracer study milik sendiri.' };
       }
+
+      const activePeriod =
+        (this.db.schoolSettings.tracerActivePeriod || '').trim() || `Tracer Study ${new Date().getFullYear()}`;
+      const resolvedPeriode =
+        actor.role === 'ALUMNI'
+          ? activePeriod
+          : (payload.periode || '').trim() || activePeriod;
 
       const nextStatus = normalizeAlumniWorkStatus(payload.statusSetelahLulus) || payload.statusSetelahLulus;
       const isWorking = nextStatus === 'Bekerja';
@@ -2886,7 +2919,7 @@ export class MockDataAdapter implements PortalDataAdapter {
         : undefined;
 
       const existingIdx = this.db.tracerStudies.findIndex(
-        (t) => t.alumniId === payload.alumniId && t.periode === payload.periode
+        (t) => t.alumniId === payload.alumniId && t.periode === resolvedPeriode
       );
 
       let resultRecord: TracerStudy;
@@ -2898,6 +2931,7 @@ export class MockDataAdapter implements PortalDataAdapter {
         resultRecord = {
           ...existing,
           ...payload,
+          periode: resolvedPeriode,
           statusSetelahLulus: nextStatus,
           kesesuaianJurusan:
             isWorking || isEntrepreneur
@@ -2928,6 +2962,7 @@ export class MockDataAdapter implements PortalDataAdapter {
         resultRecord = {
           ...payload,
           id: makeId('TRC'),
+          periode: resolvedPeriode,
           statusSetelahLulus: nextStatus,
           kesesuaianJurusan:
             isWorking || isEntrepreneur
@@ -2987,7 +3022,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<TracerStudy>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
       const idx = this.db.tracerStudies.findIndex((t) => t.id === id);
       if (idx === -1) return { success: false, error: 'Data tracer study tidak ditemukan.' };
 
@@ -3005,8 +3040,12 @@ export class MockDataAdapter implements PortalDataAdapter {
       const alumni = this.db.alumni.find((a) => a.id === targetAlumniId);
       if (!alumni) return { success: false, error: 'Data alumni terkait tidak ditemukan.' };
 
-      const nextStatus = payload.statusSetelahLulus || existing.statusSetelahLulus;
-      const nextPeriode = payload.periode?.trim() || existing.periode;
+      const rawStatus = payload.statusSetelahLulus || existing.statusSetelahLulus;
+      const nextStatus = normalizeAlumniWorkStatus(rawStatus) || rawStatus;
+      const nextPeriode =
+        actor.role === 'ALUMNI'
+          ? existing.periode
+          : payload.periode?.trim() || existing.periode;
       const rawPerusahaan = payload.namaPerusahaan !== undefined ? payload.namaPerusahaan : existing.namaPerusahaan;
       const normComp = normalizeCompanyKey(rawPerusahaan);
       const matchedComp =
@@ -3087,7 +3126,7 @@ export class MockDataAdapter implements PortalDataAdapter {
   async deleteTracerStudy(id: string): Promise<ApiResponse<null>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       const target = this.db.tracerStudies.find((t) => t.id === id);
       if (!target) return { success: false, error: 'Data tracer study tidak ditemukan.' };
 
@@ -3145,16 +3184,19 @@ export class MockDataAdapter implements PortalDataAdapter {
   ): Promise<ApiResponse<BulkTracerImportResult>> {
     await this.ensureInitialized();
     try {
-      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_BKK']);
+      const actor = this.requireAuth(['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
       if (!Array.isArray(rows) || rows.length === 0) {
         return { success: false, error: 'Tidak ada baris data tracer study yang valid untuk diimpor.' };
       }
 
       const autoCreate = options?.autoCreateMissingAlumni !== false;
-      const defaultPeriode =
-        options?.defaultPeriode?.trim() ||
-        this.db.schoolSettings.tracerActivePeriod ||
+      const activeSettingsPeriod =
+        (this.db.schoolSettings.tracerActivePeriod || '').trim() ||
         `Tracer Study ${new Date().getFullYear()}`;
+      const defaultPeriode =
+        actor.role === 'ALUMNI'
+          ? activeSettingsPeriod
+          : options?.defaultPeriode?.trim() || activeSettingsPeriod;
       const defaultPassword = (options?.defaultPassword || 'Alumni123!').trim();
       if (autoCreate && defaultPassword.length < 8) {
         return { success: false, error: 'Kata sandi default minimal 8 karakter.' };
@@ -3316,7 +3358,10 @@ export class MockDataAdapter implements PortalDataAdapter {
           createdAlumniCount += 1;
         }
 
-        const periode = (item.periode || '').trim() || defaultPeriode;
+        const periode =
+          actor.role === 'ALUMNI'
+            ? defaultPeriode
+            : (item.periode || '').trim() || defaultPeriode;
         const isWorking = statusLulus === 'Bekerja';
         const isStudy = statusLulus === 'Melanjutkan pendidikan';
         const isEntrepreneur = statusLulus === 'Berwirausaha';
@@ -3968,7 +4013,7 @@ export class MockDataAdapter implements PortalDataAdapter {
       (n) =>
         n.targetUserId === actor.id ||
         n.targetRole === actor.role ||
-        (actor.role === 'SUPER_ADMIN' && Boolean(n.targetRole))
+        ((actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_UTAMA') && Boolean(n.targetRole))
     );
     return { success: true, data: structuredClone(list) };
   }

@@ -5,7 +5,7 @@
 
 function canViewCompanyContact_(actor, companyId) {
   if (!actor) return false;
-  if (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BKK') {
+  if (actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_UTAMA' || actor.role === 'ADMIN_BKK') {
     return true;
   }
   if (actor.role === 'PERUSAHAAN') {
@@ -94,7 +94,7 @@ function getCompanies(token) {
 
 function createCompany(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var created = insertRow_('COMPANIES', {
       id: 'CMP-' + Utilities.getUuid().slice(0, 8),
       namaPerusahaan: sanitizeText_(requireNonEmpty_(payload.namaPerusahaan, 'Nama perusahaan')),
@@ -117,7 +117,7 @@ function createCompany(token, payload) {
 
 function updateCompany(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     if (actor.role === 'PERUSAHAAN' && String(actor.companyId) !== String(id)) {
       throw new Error('Anda hanya dapat mengubah profil perusahaan Anda sendiri.');
     }
@@ -142,7 +142,7 @@ function updateCompany(token, id, payload) {
 
 function deleteCompany(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     deleteRowById_('COMPANIES', id);
     logActivity_(actor, 'HAPUS_PERUSAHAAN', 'BKK', 'Menghapus perusahaan ID ' + id);
     return ok_(null, 'Perusahaan berhasil dihapus.');
@@ -194,7 +194,7 @@ function getJobVacancies(token, publicOnly) {
 
 function createJobVacancy(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var settings = readAllRows_('SCHOOL_SETTINGS')[0] || {};
     var autoApprove = settings.bkkAutoApproveCompanyJobs === true || settings.bkkAutoApproveCompanyJobs === 'true';
     var enforcedStatus = (actor.role === 'PERUSAHAAN' && !autoApprove) ? 'Pending' : (payload.status || 'Active');
@@ -236,7 +236,7 @@ function createJobVacancy(token, payload) {
 
 function updateJobVacancy(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var existing = readAllRows_('JOB_VACANCIES').filter(function (j) { return String(j.id) === String(id); })[0];
     if (!existing) throw new Error('Lowongan tidak ditemukan.');
     if (actor.role === 'PERUSAHAAN' && String(existing.companyId) !== String(actor.companyId)) {
@@ -283,7 +283,7 @@ function updateJobVacancy(token, id, payload) {
 
 function verifyJobVacancy(token, id, approve, catatan) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var existing = readAllRows_('JOB_VACANCIES').filter(function (j) { return String(j.id) === String(id); })[0];
     if (!existing) throw new Error('Lowongan tidak ditemukan.');
     var passed = isJobDeadlinePassed_(existing.batasAkhir);
@@ -301,7 +301,7 @@ function verifyJobVacancy(token, id, approve, catatan) {
 
 function deleteJobVacancy(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var existing = readAllRows_('JOB_VACANCIES').filter(function (j) { return String(j.id) === String(id); })[0];
     if (!existing) throw new Error('Lowongan tidak ditemukan.');
     if (actor.role === 'PERUSAHAAN' && String(existing.companyId) !== String(actor.companyId)) {
@@ -353,7 +353,7 @@ function getJobApplications(token) {
         if (String(j.companyId) === String(actor.companyId)) myJobIds[j.id] = true;
       });
       rows = rows.filter(function (a) { return Boolean(myJobIds[a.jobId]); });
-    } else if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_BKK') {
+    } else if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN_UTAMA' && actor.role !== 'ADMIN_BKK') {
       rows = [];
     }
     return ok_(rows.map(hydrateJobApplication_));
@@ -437,13 +437,13 @@ function createJobApplication(token, payload) {
 
 function updateApplicationStatus(token, id, statusSeleksi, catatanAdmin, verifikasiPenyaluran, buktiPenyaluran) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var patch = {
       statusSeleksi: statusSeleksi,
       catatanAdmin: sanitizeText_(catatanAdmin || ''),
       buktiPenyaluran: sanitizeText_(buktiPenyaluran || '')
     };
-    var isBkk = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_BKK';
+    var isBkk = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN_UTAMA' || actor.role === 'ADMIN_BKK';
     if (isBkk && statusSeleksi === 'Diterima' && verifikasiPenyaluran) {
       patch.penyaluranTerverifikasi = true;
     }
@@ -474,7 +474,7 @@ function updateApplicationStatus(token, id, statusSeleksi, catatanAdmin, verifik
 
 function deleteJobApplication(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     deleteRowById_('JOB_APPLICATIONS', id);
     logActivity_(actor, 'HAPUS_LAMARAN', 'BKK', 'Menghapus lamaran ID ' + id);
     return ok_(null, 'Data lamaran berhasil dihapus.');
@@ -505,7 +505,7 @@ function getCareerEvents() {
 
 function createCareerEvent(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var created = insertRow_('CAREER_EVENTS', {
       id: 'EVT-' + Utilities.getUuid().slice(0, 8),
       judul: sanitizeText_(requireNonEmpty_(payload.judul, 'Judul agenda')),
@@ -530,7 +530,7 @@ function createCareerEvent(token, payload) {
 
 function updateCareerEvent(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var patch = {};
     if (payload.judul !== undefined) patch.judul = sanitizeText_(payload.judul);
     if (payload.jenis !== undefined) patch.jenis = payload.jenis;
@@ -556,7 +556,7 @@ function updateCareerEvent(token, id, payload) {
 
 function deleteCareerEvent(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     deleteRowById_('CAREER_EVENTS', id);
     readAllRows_('EVENT_REGISTRATIONS').forEach(function (reg) {
       if (String(reg.eventId) === String(id)) {
@@ -603,7 +603,7 @@ function getRecruitmentSchedules() {
 
 function createRecruitmentSchedule(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var companyId = actor.role === 'PERUSAHAAN' ? actor.companyId : payload.companyId;
     var created = insertRow_('RECRUITMENT_SCHEDULES', {
       id: 'REC-' + Utilities.getUuid().slice(0, 8),
@@ -627,7 +627,7 @@ function createRecruitmentSchedule(token, payload) {
 
 function updateRecruitmentSchedule(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var existing = readAllRows_('RECRUITMENT_SCHEDULES').filter(function (s) { return String(s.id) === String(id); })[0];
     if (!existing) throw new Error('Jadwal rekrutmen tidak ditemukan.');
     if (actor.role === 'PERUSAHAAN' && String(existing.companyId) !== String(actor.companyId)) {
@@ -654,7 +654,7 @@ function updateRecruitmentSchedule(token, id, payload) {
 
 function deleteRecruitmentSchedule(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'PERUSAHAAN']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'PERUSAHAAN']);
     var existing = readAllRows_('RECRUITMENT_SCHEDULES').filter(function (s) { return String(s.id) === String(id); })[0];
     if (!existing) throw new Error('Jadwal rekrutmen tidak ditemukan.');
     if (actor.role === 'PERUSAHAAN' && String(existing.companyId) !== String(actor.companyId)) {

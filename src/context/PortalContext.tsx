@@ -43,7 +43,11 @@ const PRODUCTION_SETTINGS_CACHE_KEY = 'isip_cached_school_settings_v1';
 
 const PRODUCTION_INITIAL_SCHOOL_SETTINGS: SchoolSettings = {
   id: 'school-1',
-  namaSekolah: 'SMK PGRI 1 Taman',
+  namaSekolah: 'GRITAMA NEWS',
+  headline: 'Portal Berita, Informasi Sekolah & Pusat Karir Vokasi',
+  heroHeadline: 'Menghubungkan Prestasi Akademik, Karir Industri & Jejaring Alumni',
+  heroTagline:
+    'Pusat publikasi resmi sekolah, lowongan kerja BKK terverifikasi, serta pendataan Tracer Study lulusan secara terpadu.',
   npsn: '',
   logoUrl: '',
   bannerUrl: GENERATED_MEDIA_PATHS.heroCampus,
@@ -87,6 +91,22 @@ function loadInitialProductionSchoolSettings(): SchoolSettings {
       ...PRODUCTION_INITIAL_SCHOOL_SETTINGS,
       ...parsed,
       namaSekolah: String(parsed.namaSekolah || '').trim() || PRODUCTION_INITIAL_SCHOOL_SETTINGS.namaSekolah,
+      headline:
+        parsed.headline !== undefined
+          ? String(parsed.headline || '').trim()
+          : PRODUCTION_INITIAL_SCHOOL_SETTINGS.headline || '',
+      tagline:
+        parsed.tagline !== undefined
+          ? String(parsed.tagline || '').trim()
+          : PRODUCTION_INITIAL_SCHOOL_SETTINGS.tagline,
+      heroHeadline:
+        parsed.heroHeadline !== undefined
+          ? String(parsed.heroHeadline || '').trim()
+          : PRODUCTION_INITIAL_SCHOOL_SETTINGS.heroHeadline || '',
+      heroTagline:
+        parsed.heroTagline !== undefined
+          ? String(parsed.heroTagline || '').trim()
+          : PRODUCTION_INITIAL_SCHOOL_SETTINGS.heroTagline || '',
       misi: Array.isArray(parsed.misi) ? parsed.misi : [],
       kompetensiJurusan: Array.isArray(parsed.kompetensiJurusan) ? parsed.kompetensiJurusan : [],
       socialMedia: normalizeSocialMediaSettings(parsed.socialMedia),
@@ -122,6 +142,10 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const applySchoolSettings = useCallback((next: SchoolSettings) => {
     const normalized: SchoolSettings = {
       ...next,
+      headline: String(next.headline ?? '').trim(),
+      tagline: String(next.tagline ?? '').trim(),
+      heroHeadline: String(next.heroHeadline ?? '').trim(),
+      heroTagline: String(next.heroTagline ?? '').trim(),
       socialMedia: normalizeSocialMediaSettings(next.socialMedia),
     };
     setSchoolSettings(normalized);

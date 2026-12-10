@@ -235,6 +235,61 @@ function getLastTableY(doc: jsPDF, fallbackY: number): number {
 }
 
 /**
+ * Mengonversi URL gambar (data URL atau https) ke PNG Data URL agar bisa dirender di PDF tanpa gagal CORS/WebP.
+ */
+async function preloadImageAsPngDataUrl(rawUrl?: string): Promise<string> {
+  const src = (rawUrl || '').trim();
+  if (!src) return '';
+  if (typeof window === 'undefined' || typeof document === 'undefined') return '';
+
+  // Jika sudah PNG/JPEG base64, langsung gunakan (lebih cepat dan andal)
+  if (/^data:image\/(png|jpeg|jpg);base64,/i.test(src)) {
+    return src;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const finish = (result: string) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(''), 2500);
+
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      window.clearTimeout(timer);
+      try {
+        const size = 192;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish('');
+          return;
+        }
+        const scale = Math.min(size / Math.max(1, img.width), size / Math.max(1, img.height));
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        const offsetX = (size - drawW) / 2;
+        const offsetY = (size - drawH) / 2;
+        ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+        finish(canvas.toDataURL('image/png'));
+      } catch {
+        finish('');
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      finish('');
+    };
+    img.src = src;
+  });
+}
+
+/**
  * Merender Kop Surat resmi sekolah secara dinamis (mencegah teks bertumpuk jika panjang).
  * Mengembalikan koordinat Y aman di bawah judul & subjudul dokumen.
  */
@@ -257,7 +312,7 @@ function renderPdfLetterhead(params: {
   const pageWidth = doc.internal.pageSize.getWidth();
   const contentWidth = pageWidth - marginX * 2;
 
-  // Render logo raster (PNG/JPEG/WEBP) di sisi kiri jika tersedia
+  // Render logo raster (PNG/JPEG) di sisi kiri jika tersedia
   let hasLogo = false;
   const logoRaw = (school.logoUrl || '').trim();
   if (logoRaw.startsWith('data:image/')) {
@@ -283,7 +338,7 @@ function renderPdfLetterhead(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
   doc.setTextColor(15, 41, 74);
-  const schoolNameText = (school.namaSekolah || 'SEKOLAH').trim().toUpperCase();
+  const schoolNameText = (school.namaSekolah || 'SEKOLAH').trim();
   const nameLines = doc.splitTextToSize(schoolNameText, textWidth) as string[];
   nameLines.forEach((line) => {
     doc.text(line, textX, cursorY);
@@ -307,7 +362,7 @@ function renderPdfLetterhead(params: {
   const contactParts = [
     school.email ? `Email: ${school.email.trim()}` : '',
     school.telepon ? `Telp: ${school.telepon.trim()}` : '',
-    school.website ? `Web: ${school.website.trim()}` : '',
+    school.website ? `Website: ${school.website.trim()}` : '',
   ].filter(Boolean);
   if (contactParts.length > 0) {
     const contactLines = doc.splitTextToSize(contactParts.join(' · '), textWidth) as string[];
@@ -349,9 +404,12 @@ function renderPdfLetterhead(params: {
 }
 
 /**
- * Membuat dan mengunduh file PDF resmi Laporan Tracer Study & Penyaluran Lulusan.
+ * Membuat dan mengunduh file PDF resmi Laporan Tracer Study & Penyaluran Lulusan
+ * dengan tata letak A4 Portrait yang identik dengan Pratinjau Dokumen Cetak.
  */
-export function downloadTracerReportPdf(payload: TracerPdfReportPayload): void {
+export async function downloadTracerReportPdf(payload: TracerPdfReportPayload): Promise<void> {
+  const preloadedLogo = await preloadImageAsPngDataUrl(payload.school.logoUrl);
+
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -360,122 +418,208 @@ export function downloadTracerReportPdf(payload: TracerPdfReportPayload): void {
 
   let cursorY = renderPdfLetterhead({
     doc,
-    school: payload.school,
+    school: {
+      ...payload.school,
+      logoUrl: preloadedLogo || payload.school.logoUrl,
+    },
     title: 'LAPORAN TRACER STUDY & PENYALURAN LULUSAN',
-    subtitle: `Dicetak: ${payload.printedDate} · ${payload.filterSummary}`,
+    subtitle: `Dicetak pada: ${payload.printedDate} · ${payload.filterSummary}`,
     marginX,
   });
 
-  // 5 KPI Cards
+  // 5 KPI Cards (samakan warna aksen angka & subteks dengan Pratinjau Cetak)
   const cardGap = 2.5;
   const cardWidth = (contentWidth - cardGap * 4) / 5;
   const cardHeight = 18;
+  const kpiValueColors: Array<[number, number, number]> = [
+    [15, 23, 42],    // Total Alumni
+    [15, 23, 42],    // Mengisi Tracer
+    [21, 128, 61],   // Alumni Bekerja (#15803D)
+    [37, 99, 235],   // Kuliah & Wirausaha (#2563EB)
+    [234, 88, 12],   // Mencari / Belum (#EA580C)
+  ];
+  const kpiSubColors: Array<[number, number, number]> = [
+    [100, 116, 139],
+    [29, 78, 216],   // Response rate (#1D4ED8)
+    [21, 128, 61],   // Employment rate (#15803D)
+    [100, 116, 139],
+    [100, 116, 139],
+  ];
 
   payload.kpis.slice(0, 5).forEach((kpi, idx) => {
     const x = marginX + idx * (cardWidth + cardGap);
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252); // bg-slate-50
+    doc.setDrawColor(203, 213, 225); // border-slate-300
+    doc.setLineWidth(0.25);
     doc.roundedRect(x, cursorY, cardWidth, cardHeight, 1.5, 1.5, 'FD');
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text(kpi.label, x + 2, cursorY + 4.5, { maxWidth: cardWidth - 4 });
+    doc.text(kpi.label, x + 2.2, cursorY + 4.5, { maxWidth: cardWidth - 4.4 });
 
+    const valRgb = kpiValueColors[idx] || [15, 23, 42];
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(15, 41, 74);
-    doc.text(kpi.value, x + 2, cursorY + 10.8);
+    doc.setFontSize(12);
+    doc.setTextColor(valRgb[0], valRgb[1], valRgb[2]);
+    doc.text(kpi.value, x + 2.2, cursorY + 10.8);
 
+    const subRgb = kpiSubColors[idx] || [100, 116, 139];
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text(kpi.sub, x + 2, cursorY + 15.3, { maxWidth: cardWidth - 4 });
+    doc.setTextColor(subRgb[0], subRgb[1], subRgb[2]);
+    doc.text(kpi.sub, x + 2.2, cursorY + 15.2, { maxWidth: cardWidth - 4.4 });
   });
 
   cursorY += cardHeight + 7;
 
-  // Section 1: Linieritas Jurusan dengan Pekerjaan
+  // Bagian 2 Kolom Sejajar: Kiri = Linieritas Jurusan, Kanan = Top 10 Perusahaan (Progress Bars)
+  const twoColGap = 8;
+  const colW = (contentWidth - twoColGap) / 2;
+  const leftX = marginX;
+  const rightX = marginX + colW + twoColGap;
+  const sectionTopY = cursorY;
+
+  // Kolom Kiri: Linieritas Jurusan dengan Pekerjaan
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(8.5);
   doc.setTextColor(15, 41, 74);
-  doc.text('1. Linieritas Jurusan dengan Pekerjaan', marginX, cursorY);
+  doc.text('LINIERITAS JURUSAN DENGAN PEKERJAAN', leftX, sectionTopY);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.25);
+  doc.line(leftX, sectionTopY + 1.5, leftX + colW, sectionTopY + 1.5);
 
   autoTable(doc, {
-    startY: cursorY + 2,
-    margin: { left: marginX, right: marginX },
-    head: [['Kompetensi Keahlian', 'Sesuai', 'Tidak Sesuai']],
+    startY: sectionTopY + 3.5,
+    margin: { left: leftX, right: pageWidth - (leftX + colW) },
+    tableWidth: colW,
+    theme: 'grid',
+    head: [['Jurusan', 'Sesuai', 'Tidak Sesuai']],
     body: payload.linearityRows.length > 0 ? payload.linearityRows : [['Belum ada data', 0, 0]],
-    styles: { fontSize: 8, cellPadding: 2.2, textColor: [15, 23, 42] },
-    headStyles: { fillColor: [15, 41, 74], textColor: 255, fontStyle: 'bold' },
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 1.8,
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [241, 245, 249], // bg-slate-100
+      textColor: [51, 65, 85],    // text-slate-700
+      fontStyle: 'bold',
+    },
     columnStyles: {
-      1: { halign: 'right' },
-      2: { halign: 'right' },
+      0: { cellWidth: colW - 33 },
+      1: { halign: 'right', cellWidth: 14 },
+      2: { halign: 'right', cellWidth: 19 },
     },
   });
+  const leftEndY = getLastTableY(doc, sectionTopY + 25);
 
-  cursorY = getLastTableY(doc, cursorY + 20) + 7;
-
-  // Section 2: Top 10 Perusahaan / DUDI Penyerap Alumni
-  if (cursorY > pageHeight - 55) {
-    doc.addPage();
-    cursorY = 18;
-  }
+  // Kolom Kanan: Top 10 Perusahaan / DUDI Penyerap Alumni (Progress Bars seperti Pratinjau Cetak)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(8.5);
   doc.setTextColor(15, 41, 74);
-  doc.text('2. Top 10 Perusahaan / DUDI Penyerap Alumni', marginX, cursorY);
+  doc.text('TOP 10 PERUSAHAAN / DUDI PENYERAP ALUMNI', rightX, sectionTopY);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.25);
+  doc.line(rightX, sectionTopY + 1.5, rightX + colW, sectionTopY + 1.5);
 
+  let rightY = sectionTopY + 6;
   const topCompanies = payload.companyRows.slice(0, 10);
-  const totalPartnerWorking = topCompanies.reduce((sum, r) => sum + r[1], 0);
-  autoTable(doc, {
-    startY: cursorY + 2,
-    margin: { left: marginX, right: marginX },
-    head: [['Perusahaan / DUDI', 'Alumni Bekerja', 'Persentase']],
-    body:
-      topCompanies.length > 0
-        ? topCompanies.map(([name, count]) => [
-            name,
-            count,
-            totalPartnerWorking > 0 ? `${((count / totalPartnerWorking) * 100).toFixed(1)}%` : '0%',
-          ])
-        : [['Belum ada data perusahaan / DUDI penyerap alumni', 0, '0%']],
-    styles: { fontSize: 8, cellPadding: 2.2, textColor: [15, 23, 42] },
-    headStyles: { fillColor: [21, 128, 61], textColor: 255, fontStyle: 'bold' },
-    columnStyles: {
-      1: { halign: 'right' },
-      2: { halign: 'right' },
-    },
-  });
+  if (topCompanies.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Belum ada data perusahaan / DUDI penyerap alumni.', rightX, rightY);
+    rightY += 6;
+  } else {
+    const maxVal = Math.max(1, ...topCompanies.map((item) => Number(item[1]) || 0));
+    topCompanies.forEach(([name, count]) => {
+      const countText = `${count} alumni`;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(30, 41, 59);
+      const truncatedName = doc.splitTextToSize(String(name || '-'), colW - 22)[0] || '-';
+      doc.text(truncatedName, rightX, rightY);
 
-  cursorY = getLastTableY(doc, cursorY + 20) + 7;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(21, 128, 61);
+      doc.text(countText, rightX + colW, rightY, { align: 'right' });
 
-  // Section 3: Active Tab Table
+      // Track progress bar (#E2E8F0) & fill (#15803D)
+      const barY = rightY + 1.4;
+      const barH = 2;
+      const pct = Math.max(0.04, Math.min(1, (Number(count) || 0) / maxVal));
+      doc.setFillColor(226, 232, 240);
+      doc.roundedRect(rightX, barY, colW, barH, 0.8, 0.8, 'F');
+      doc.setFillColor(21, 128, 61);
+      doc.roundedRect(rightX, barY, colW * pct, barH, 0.8, 0.8, 'F');
+
+      rightY += 6.2;
+    });
+  }
+
+  cursorY = Math.max(leftEndY, rightY) + 7;
+
+  // Bagian Bawah: Tabel Rekapitulasi Aktif (style grid bg-slate-100 sama persis dengan Pratinjau)
   if (cursorY > pageHeight - 55) {
     doc.addPage();
     cursorY = 18;
   }
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(8.5);
   doc.setTextColor(15, 41, 74);
-  doc.text(`3. ${payload.activeSectionTitle}`, marginX, cursorY);
+  doc.text(payload.activeSectionTitle.toUpperCase(), marginX, cursorY);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.25);
+  doc.line(marginX, cursorY + 1.5, pageWidth - marginX, cursorY + 1.5);
+
+  const numericColumnStyles: Record<number, { halign: 'right' | 'left' }> = {};
+  payload.activeTableHeaders.forEach((hdr, colIdx) => {
+    const lower = hdr.toLowerCase();
+    const isNumCol =
+      lower === 'bekerja' ||
+      lower === 'kuliah' ||
+      lower === 'wirausaha' ||
+      lower === 'mencari kerja' ||
+      lower === 'total' ||
+      lower === 'belum terlacak' ||
+      lower === 'alumni bekerja';
+    if (isNumCol) {
+      numericColumnStyles[colIdx] = { halign: 'right' };
+    }
+  });
 
   autoTable(doc, {
-    startY: cursorY + 2,
+    startY: cursorY + 3.5,
     margin: { left: marginX, right: marginX },
+    theme: 'grid',
     head: [payload.activeTableHeaders],
     body:
       payload.activeTableRows.length > 0
         ? payload.activeTableRows
         : [payload.activeTableHeaders.map((_, idx) => (idx === 0 ? 'Belum ada data' : '-'))],
-    styles: { fontSize: 8, cellPadding: 2.2, textColor: [15, 23, 42] },
-    headStyles: { fillColor: [15, 41, 74], textColor: 255, fontStyle: 'bold' },
+    styles: {
+      fontSize: 7.8,
+      cellPadding: 2,
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [51, 65, 85],
+      fontStyle: 'bold',
+    },
+    columnStyles: numericColumnStyles,
   });
 
   cursorY = getLastTableY(doc, cursorY + 20) + 12;
 
   // 3-Column Signature Block: Kepala Sekolah | Waka Hubinmas | Kepala BKK
-  if (cursorY > pageHeight - 45) {
+  if (cursorY > pageHeight - 42) {
     doc.addPage();
     cursorY = 22;
   }
@@ -511,9 +655,10 @@ export function downloadTracerReportPdf(payload: TracerPdfReportPayload): void {
     doc.text(sig.role, x, cursorY + 4.5);
 
     doc.text(sig.name, x, cursorY + 23, { maxWidth: colWidth - 4 });
-    doc.setDrawColor(100, 116, 139);
-    doc.setLineWidth(0.2);
-    doc.line(x, cursorY + 24.5, x + Math.min(colWidth - 8, 52), cursorY + 24.5);
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.25);
+    const nameW = Math.min(colWidth - 6, doc.getTextWidth(sig.name));
+    doc.line(x, cursorY + 24.2, x + Math.max(28, nameW), cursorY + 24.2);
   });
 
   // Page Numbers Footer

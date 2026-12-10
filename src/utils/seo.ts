@@ -12,6 +12,49 @@ export interface DynamicSeoMetaOptions {
   jsonLd?: Record<string, unknown> | null;
 }
 
+function extractYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = u.pathname.split('/').filter(Boolean)[0];
+      return id || null;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname.startsWith('/watch')) return u.searchParams.get('v');
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live') {
+        return parts[1] || null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function normalizeExternalImageUrl(raw: string): string {
+  const ytId = extractYouTubeId(raw);
+  if (ytId) {
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+  }
+  const driveMatch =
+    raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+    raw.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i) ||
+    raw.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/i);
+  if (driveMatch && driveMatch[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w1200`;
+  }
+  return raw;
+}
+
+export function extractFirstImageFromHtml(html?: string): string {
+  if (!html) return '';
+  const match = String(html).match(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+  if (!match) return '';
+  return sanitizeUrl(match[1] || match[2] || match[3] || '');
+}
+
 export function resolveAbsoluteMediaUrl(
   rawUrl?: string,
   fallbackPath: string = GENERATED_MEDIA_PATHS.heroCampus
@@ -25,14 +68,41 @@ export function resolveAbsoluteMediaUrl(
   };
 
   const clean = sanitizeUrl(rawUrl);
-  if (clean && !clean.startsWith('data:') && !isVideoMediaUrl(clean)) {
-    return toAbsolute(clean);
+  if (clean && !clean.startsWith('data:')) {
+    const normalized = normalizeExternalImageUrl(clean);
+    if (!isVideoMediaUrl(normalized)) {
+      return toAbsolute(normalized);
+    }
   }
+  if (!fallbackPath) return '';
   const cleanFallback = sanitizeUrl(fallbackPath);
   if (cleanFallback && !cleanFallback.startsWith('data:')) {
     return toAbsolute(cleanFallback);
   }
-  return origin ? `${origin}${GENERATED_MEDIA_PATHS.heroCampus}` : GENERATED_MEDIA_PATHS.heroCampus;
+  return '';
+}
+
+export function resolveArticleShareImageUrl(
+  articleMediaUrl?: string,
+  schoolLogoUrl?: string,
+  apiShareImgUrl?: string,
+  articleBodyHtml?: string
+): string {
+  const bodyImg = extractFirstImageFromHtml(articleBodyHtml);
+  const primaryMedia = articleMediaUrl || bodyImg;
+  const direct = resolveAbsoluteMediaUrl(primaryMedia, '');
+  const cleanMedia = sanitizeUrl(primaryMedia);
+  const hasArticleImage = Boolean(direct || (cleanMedia && cleanMedia.startsWith('data:image/')));
+  if (apiShareImgUrl) return apiShareImgUrl;
+  if (direct) return direct;
+  if (cleanMedia && cleanMedia.startsWith('data:image/')) {
+    return cleanMedia;
+  }
+  if (!hasArticleImage && bodyImg) {
+    const bodyDirect = resolveAbsoluteMediaUrl(bodyImg, '');
+    if (bodyDirect) return bodyDirect;
+  }
+  return resolveAbsoluteMediaUrl(schoolLogoUrl, '');
 }
 
 function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content: string) {
@@ -44,6 +114,12 @@ function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content
     document.head.appendChild(el);
   }
   el.setAttribute('content', content);
+}
+
+function removeMetaTag(attrName: 'name' | 'property', attrValue: string) {
+  if (typeof document === 'undefined') return;
+  const el = document.head.querySelector<HTMLMetaElement>(`meta[${attrName}="${attrValue}"]`);
+  if (el) el.remove();
 }
 
 function upsertCanonicalLink(href: string) {
@@ -82,8 +158,11 @@ export function updateDocumentMeta(options: DynamicSeoMetaOptions) {
   const currentUrl =
     options.url ||
     (typeof window !== 'undefined' ? window.location.href : '');
-  const resolvedImage = resolveAbsoluteMediaUrl(options.image);
   const ogType = options.type || 'website';
+  const resolvedImage =
+    ogType === 'article'
+      ? resolveAbsoluteMediaUrl(options.image, '')
+      : resolveAbsoluteMediaUrl(options.image);
   const siteName = options.siteName || 'Portal Informasi Sekolah Terpadu';
 
   document.title = cleanTitle;
@@ -96,6 +175,9 @@ export function updateDocumentMeta(options: DynamicSeoMetaOptions) {
   if (resolvedImage) {
     upsertMetaTag('property', 'og:image', resolvedImage);
     upsertMetaTag('name', 'twitter:image', resolvedImage);
+  } else {
+    removeMetaTag('property', 'og:image');
+    removeMetaTag('name', 'twitter:image');
   }
   if (currentUrl) {
     upsertMetaTag('property', 'og:url', currentUrl);
@@ -113,7 +195,7 @@ export function updateDocumentMeta(options: DynamicSeoMetaOptions) {
 export function applyDefaultSchoolMeta(schoolSettings: SchoolSettings) {
   const siteTitle = `${schoolSettings.namaSekolah} — Portal Informasi Sekolah Terpadu`;
   const description =
-    schoolSettings.tagline ||
+    [schoolSettings.headline, schoolSettings.tagline].filter(Boolean).join(' — ') ||
     'Berita sekolah, informasi lowongan kerja BKK, perusahaan mitra, dan Tracer Study alumni dalam satu sistem terintegrasi.';
   const url =
     typeof window !== 'undefined'
@@ -123,7 +205,7 @@ export function applyDefaultSchoolMeta(schoolSettings: SchoolSettings) {
   updateDocumentMeta({
     title: siteTitle,
     description,
-    image: schoolSettings.bannerUrl || schoolSettings.logoUrl || GENERATED_MEDIA_PATHS.heroCampus,
+    image: schoolSettings.logoUrl || schoolSettings.bannerUrl || GENERATED_MEDIA_PATHS.heroCampus,
     url,
     type: 'website',
     siteName: schoolSettings.namaSekolah,

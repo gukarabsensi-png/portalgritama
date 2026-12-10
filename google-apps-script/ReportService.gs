@@ -212,6 +212,6 @@ function getTracerStatistics(token, filters) {
 }
 
 function generateTracerReport(token, filters) {
-  requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+  requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
   return getTracerStatistics(token, filters);
 }

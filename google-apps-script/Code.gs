@@ -27,6 +27,8 @@ var RPC_ALLOWLIST_ = {
   getDashboardSnapshot: function () { return getDashboardSnapshot; },
 
   getArticles: function () { return getArticles; },
+  getPublicArticleShareData: function () { return getPublicArticleShareData; },
+  getPublicArticleShareImage: function () { return getPublicArticleShareImage; },
   incrementArticleViews: function () { return incrementArticleViews; },
   createArticle: function () { return createArticle; },
   updateArticle: function () { return updateArticle; },
@@ -141,7 +143,7 @@ function hydrateSchoolSettings_(s) {
   if (!s) return null;
   var copy = Object.assign({}, s);
   var strFields = [
-    'id', 'namaSekolah', 'npsn', 'logoUrl', 'bannerUrl', 'alamat', 'email',
+    'id', 'namaSekolah', 'headline', 'heroHeadline', 'heroTagline', 'npsn', 'logoUrl', 'bannerUrl', 'alamat', 'email',
     'telepon', 'website', 'kepalaSekolah', 'wakaHubinmas', 'kepalaBkk',
     'pengelolaBuletin', 'visi', 'warnaIdentitas', 'warnaAksenBkk',
     'warnaAksenInfo', 'tagline', 'bkkContactEmail', 'bkkContactWhatsapp',
@@ -187,7 +189,7 @@ function hydrateSchoolSettings_(s) {
 function getSchoolSettings() {
   try {
     try {
-      var cachedRaw = CacheService.getScriptCache().get('CFG_SCHOOL_SETTINGS_V2');
+      var cachedRaw = CacheService.getScriptCache().get('CFG_SCHOOL_SETTINGS_V3');
       if (cachedRaw) {
         return ok_(hydrateSchoolSettings_(JSON.parse(cachedRaw)));
       }
@@ -198,7 +200,7 @@ function getSchoolSettings() {
     if (rows.length === 0) return fail_('Pengaturan sekolah belum diinisialisasi. Jalankan initializeSystem() di Apps Script.');
     var hydrated = hydrateSchoolSettings_(rows[0]);
     try {
-      CacheService.getScriptCache().put('CFG_SCHOOL_SETTINGS_V2', JSON.stringify(hydrated), 300);
+      CacheService.getScriptCache().put('CFG_SCHOOL_SETTINGS_V3', JSON.stringify(hydrated), 300);
     } catch (cacheWriteErr) {}
     return ok_(hydrated);
   } catch (e) {
@@ -208,9 +210,9 @@ function getSchoolSettings() {
 
 function updateSchoolSettings(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var patch = Object.assign({}, payload || {});
-    ['namaSekolah', 'npsn', 'telepon', 'bkkContactWhatsapp', 'email', 'bkkContactEmail', 'website', 'tracerActivePeriod'].forEach(function (f) {
+    ['namaSekolah', 'headline', 'tagline', 'heroHeadline', 'heroTagline', 'npsn', 'telepon', 'bkkContactWhatsapp', 'email', 'bkkContactEmail', 'website', 'tracerActivePeriod'].forEach(function (f) {
       if (patch[f] !== undefined && patch[f] !== null) {
         patch[f] = String(patch[f]);
       }
@@ -233,6 +235,19 @@ function updateSchoolSettings(token, payload) {
     if (patch.logoUrl !== undefined) patch.logoUrl = sanitizeMediaOrPdfUrl_(patch.logoUrl);
     if (patch.bannerUrl !== undefined) patch.bannerUrl = sanitizeMediaOrPdfUrl_(patch.bannerUrl);
     var existingRows = readAllRows_('SCHOOL_SETTINGS');
+    if (actor.role !== 'SUPER_ADMIN') {
+      var tracerPatch = {};
+      if (patch.tracerActivePeriod !== undefined) {
+        tracerPatch.tracerActivePeriod = sanitizeText_(String(patch.tracerActivePeriod));
+      }
+      if (patch.tracerAllowEdit !== undefined) {
+        tracerPatch.tracerAllowEdit = Boolean(patch.tracerAllowEdit);
+      }
+      if (Object.keys(tracerPatch).length === 0) {
+        throw new Error('Hanya Super Admin yang dapat mengubah identitas dan pengaturan umum sekolah.');
+      }
+      patch = tracerPatch;
+    }
     var targetId = 'SCH-001';
     if (existingRows.length > 0) {
       var matchSch = existingRows.filter(function (r) { return String(r.id) === 'SCH-001'; });
@@ -250,10 +265,10 @@ function updateSchoolSettings(token, payload) {
 }
 
 function buildFullDashboardSnapshot_(actor) {
-  var isStaffBuletin = actor && ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU', 'SISWA'].indexOf(actor.role) !== -1;
-  var isAnnouncementMgr = actor && ['SUPER_ADMIN', 'ADMIN_BULETIN', 'EDITOR', 'ADMIN_BKK'].indexOf(actor.role) !== -1;
-  var isGalleryMgr = actor && ['SUPER_ADMIN', 'ADMIN_BULETIN'].indexOf(actor.role) !== -1;
-  var isAlumniAdmin = actor && ['SUPER_ADMIN', 'ADMIN_BKK'].indexOf(actor.role) !== -1;
+  var isStaffBuletin = actor && ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'PENULIS', 'GURU', 'SISWA'].indexOf(actor.role) !== -1;
+  var isAnnouncementMgr = actor && ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN', 'EDITOR', 'ADMIN_BKK'].indexOf(actor.role) !== -1;
+  var isGalleryMgr = actor && ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BULETIN'].indexOf(actor.role) !== -1;
+  var isAlumniAdmin = actor && ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK'].indexOf(actor.role) !== -1;
   var isAlumni = actor && actor.role === 'ALUMNI';
   var isSuperAdmin = actor && actor.role === 'SUPER_ADMIN';
 

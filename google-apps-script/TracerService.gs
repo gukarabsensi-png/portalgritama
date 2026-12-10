@@ -37,7 +37,7 @@ function hydrateTracer_(row) {
 
 function getTracerStudies(token) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     var rows = readAllRows_('TRACER_STUDY').map(hydrateTracer_);
     if (actor.role === 'ALUMNI') {
       rows = rows.filter(function (t) { return String(t.alumniId) === String(actor.alumniId); });
@@ -53,7 +53,7 @@ function getTracerStudies(token) {
 
 function submitTracerStudy(token, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     if (actor.role === 'ALUMNI' && String(actor.alumniId) !== String(payload.alumniId)) {
       throw new Error('Anda hanya dapat mengisi tracer study milik sendiri.');
     }
@@ -80,8 +80,14 @@ function submitTracerStudy(token, payload) {
     var prodi = isStudy ? sanitizeText_(payload.programStudi || '') : '';
     var jenisUsaha = isEnt ? sanitizeText_(payload.jenisUsaha || '') : '';
 
+    var settingsRow = readAllRows_('SCHOOL_SETTINGS')[0] || {};
+    var activePeriod = sanitizeText_(String(settingsRow.tracerActivePeriod || ('Tracer Study ' + new Date().getFullYear())));
+    var resolvedPeriode = actor.role !== 'ALUMNI'
+      ? (sanitizeText_(String(payload.periode || '').trim()) || activePeriod)
+      : activePeriod;
+
     var existing = readAllRows_('TRACER_STUDY').filter(function (t) {
-      return String(t.alumniId) === String(payload.alumniId) && String(t.periode) === String(payload.periode);
+      return String(t.alumniId) === String(payload.alumniId) && String(t.periode) === String(resolvedPeriode);
     })[0];
 
     var resultRecord;
@@ -118,7 +124,7 @@ function submitTracerStudy(token, payload) {
         alumniNama: sanitizeText_(payload.alumniNama || alumniRaw.namaLengkap),
         tahunLulus: Number(payload.tahunLulus || alumniRaw.tahunLulus),
         kompetensiKeahlian: sanitizeText_(payload.kompetensiKeahlian || alumniRaw.jurusan),
-        periode: sanitizeText_(payload.periode),
+        periode: resolvedPeriode,
         statusPengisian: 'Terkirim',
         statusSetelahLulus: nextStatus,
         tahunMulaiBekerja: isWorking ? (payload.tahunMulaiBekerja || '') : '',
@@ -146,7 +152,7 @@ function submitTracerStudy(token, payload) {
       tanggal: new Date().toISOString().slice(0, 10),
       statusLama: oldStatus,
       statusBaru: nextStatus,
-      sumber: 'Tracer Study (' + payload.periode + ')',
+      sumber: 'Tracer Study (' + resolvedPeriode + ')',
       oleh: actor.nama,
       catatan: namaPerusahaan || namaPt || jenisUsaha || ''
     });
@@ -157,7 +163,7 @@ function submitTracerStudy(token, payload) {
       perusahaanSaatIni: isWorking ? namaPerusahaan : (isStudy ? namaPt : (isEnt ? jenisUsaha : '')),
       jabatanSaatIni: isWorking ? jabatan : (isStudy ? (prodi || 'Mahasiswa') : (isEnt ? 'Wirausaha / Pemilik Usaha' : '')),
       sedangMencariKerja: nextStatus === 'Mencari pekerjaan' || nextStatus === 'Belum bekerja',
-      sumberVerifikasi: 'Tracer Study (' + payload.periode + ')',
+      sumberVerifikasi: 'Tracer Study (' + resolvedPeriode + ')',
       tanggalVerifikasiStatus: new Date().toISOString().slice(0, 10),
       statusRiwayatJson: JSON.stringify(riwayat)
     };
@@ -190,7 +196,7 @@ function submitTracerStudy(token, payload) {
 
 function updateTracerStudy(token, id, payload) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK', 'ALUMNI']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK', 'ALUMNI']);
     var tracers = readAllRows_('TRACER_STUDY');
     var existing = tracers.filter(function (t) { return String(t.id) === String(id); })[0];
     if (!existing) throw new Error('Data tracer study tidak ditemukan.');
@@ -198,8 +204,13 @@ function updateTracerStudy(token, id, payload) {
       throw new Error('Anda hanya dapat mengubah tracer study milik sendiri.');
     }
 
-    var st = payload.statusSetelahLulus || existing.statusSetelahLulus;
-    var periode = sanitizeText_(payload.periode || existing.periode);
+    var rawStatus = payload.statusSetelahLulus || existing.statusSetelahLulus;
+    var st = typeof normalizeAlumniWorkStatus_ === 'function'
+      ? (normalizeAlumniWorkStatus_(rawStatus) || rawStatus)
+      : rawStatus;
+    var periode = actor.role !== 'ALUMNI'
+      ? (sanitizeText_(String(payload.periode || '').trim()) || existing.periode)
+      : String(existing.periode || '');
     var namaPerusahaan = st === 'Bekerja' ? sanitizeText_(payload.namaPerusahaan || '') : '';
     var jabatan = st === 'Bekerja' ? sanitizeText_(payload.jabatan || '') : '';
     var namaPt = st === 'Melanjutkan pendidikan' ? sanitizeText_(payload.namaPerguruanTinggi || '') : '';
@@ -246,7 +257,7 @@ function updateTracerStudy(token, id, payload) {
 
 function deleteTracerStudy(token, id) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     var tracers = readAllRows_('TRACER_STUDY');
     var target = tracers.filter(function (t) { return String(t.id) === String(id); })[0];
     if (!target) throw new Error('Data tracer study tidak ditemukan.');
@@ -274,7 +285,7 @@ function deleteTracerStudy(token, id) {
 
 function bulkImportTracerStudy(token, rows, options) {
   try {
-    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_BKK']);
+    var actor = requireAuth_(token, ['SUPER_ADMIN', 'ADMIN_UTAMA', 'ADMIN_BKK']);
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new Error('Tidak ada baris data tracer study untuk diimpor.');
     }
@@ -282,7 +293,10 @@ function bulkImportTracerStudy(token, rows, options) {
     var opts = options || {};
     var autoCreate = opts.autoCreateMissingAlumni !== false;
     var settings = readAllRows_('SCHOOL_SETTINGS')[0] || {};
-    var defaultPeriode = sanitizeText_(String(opts.defaultPeriode || settings.tracerActivePeriod || ('Tracer Study ' + new Date().getFullYear())));
+    var activeSettingsPeriod = sanitizeText_(String(settings.tracerActivePeriod || ('Tracer Study ' + new Date().getFullYear())));
+    var defaultPeriode = actor.role !== 'ALUMNI'
+      ? sanitizeText_(String(opts.defaultPeriode || activeSettingsPeriod))
+      : activeSettingsPeriod;
     var defaultPassword = String(opts.defaultPassword || 'Alumni123!');
     if (autoCreate && defaultPassword.length < 8) {
       throw new Error('Kata sandi default minimal 8 karakter.');
@@ -479,7 +493,9 @@ function bulkImportTracerStudy(token, rows, options) {
           createdAlumniCount += 1;
         }
 
-        var periode = sanitizeText_(String(item.periode || '').trim()) || defaultPeriode;
+        var periode = actor.role !== 'ALUMNI'
+          ? (sanitizeText_(String(item.periode || '').trim()) || defaultPeriode)
+          : defaultPeriode;
         var isWorking = st === 'Bekerja';
         var isStudy = st === 'Melanjutkan pendidikan';
         var isEnt = st === 'Berwirausaha';

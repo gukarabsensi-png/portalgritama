@@ -76,23 +76,34 @@ export function PublicLayout({ children }: PublicLayoutProps) {
         </div>
       )}
 
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      {/* Top Bar Contract: 3 zones with full 3-line brand beside logo */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 no-print">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand wordmark (1 line, no subtext/pills) */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-[76px] py-2.5 flex items-center justify-between gap-4 lg:gap-6">
           <Link
             to="/"
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
+            className="flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md min-w-0 flex-1 lg:flex-initial lg:max-w-[540px]"
           >
             <SchoolLogoMark
               logoUrl={schoolSettings.logoUrl}
               schoolName={schoolSettings.namaSekolah}
               accentColor={schoolSettings.warnaIdentitas}
-              size="sm"
+              size="lg"
             />
-            <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[#0F294A] dark:text-white truncate max-w-[200px] sm:max-w-[260px]">
-              {schoolSettings.namaSekolah}
-            </span>
+            <div className="min-w-0 flex flex-col justify-center space-y-0.5">
+              <span className="block font-display font-bold text-sm sm:text-base tracking-tight text-[#0F294A] dark:text-white leading-tight break-words">
+                {schoolSettings.namaSekolah}
+              </span>
+              {schoolSettings.headline && (
+                <span className="block text-[11px] sm:text-xs font-semibold text-[#1E3A8A] dark:text-blue-300 leading-snug break-words">
+                  {schoolSettings.headline}
+                </span>
+              )}
+              {schoolSettings.tagline && (
+                <span className="block text-[10px] sm:text-[11px] font-normal text-slate-500 dark:text-slate-400 leading-snug break-words">
+                  {schoolSettings.tagline}
+                </span>
+              )}
+            </div>
           </Link>
 
           {/* Zone 2: 5 concise single-line nav items with clean dropdowns for all 12 menus */}
@@ -358,14 +369,17 @@ export function PublicLayout({ children }: PublicLayoutProps) {
               />
               <div>
                 <h3 className="font-display font-bold text-lg text-white">{schoolSettings.namaSekolah}</h3>
+                {schoolSettings.headline && (
+                  <p className="text-xs font-semibold text-blue-200 mt-0.5">{schoolSettings.headline}</p>
+                )}
+                {schoolSettings.tagline && (
+                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">{schoolSettings.tagline}</p>
+                )}
                 {schoolSettings.npsn && (
-                  <p className="text-xs text-slate-300">NPSN: {schoolSettings.npsn}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">NPSN: {schoolSettings.npsn}</p>
                 )}
               </div>
             </div>
-            {schoolSettings.tagline && (
-              <p className="text-sm text-slate-300 max-w-md leading-relaxed">{schoolSettings.tagline}</p>
-            )}
             {(schoolSettings.alamat || schoolSettings.email || schoolSettings.telepon) && (
               <div className="text-xs text-slate-300 space-y-1 pt-2">
                 {schoolSettings.alamat && <p>{schoolSettings.alamat}</p>}
@@ -423,7 +437,7 @@ export function PublicLayout({ children }: PublicLayoutProps) {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-300">
             <p>© {new Date().getFullYear()} {schoolSettings.namaSekolah}. Portal Informasi Sekolah Terpadu.</p>
             <p>
-              Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi GritamaTech'}
+              Mode Aplikasi: {APP_CONFIG.APP_MODE === 'MOCK' ? 'Preview Simulasi Lokal (Data Demo)' : 'Produksi (Google Apps Script)'}
             </p>
           </div>
         </div>

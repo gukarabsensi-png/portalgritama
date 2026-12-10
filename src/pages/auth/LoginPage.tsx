@@ -65,12 +65,18 @@ export function LoginPage() {
             <h1 className="font-display text-xl font-bold text-[#0F294A] dark:text-white">
               Masuk Portal Terpadu
             </h1>
-            <p className="text-xs text-slate-500">{schoolSettings.namaSekolah}</p>
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{schoolSettings.namaSekolah}</p>
+            {schoolSettings.headline && (
+              <p className="text-[11px] font-medium text-[#1E3A8A] dark:text-blue-300">{schoolSettings.headline}</p>
+            )}
+            {schoolSettings.tagline && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{schoolSettings.tagline}</p>
+            )}
           </div>
         </div>
 
         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-          Satu pintu masuk untuk Super Admin, Admin Buletin, Editor, Penulis, Admin BKK &amp; Alumni, Guru, Siswa, Alumni, dan Perusahaan Mitra.
+          Satu pintu masuk untuk Super Admin, Admin Utama, Admin Buletin, Editor, Penulis, Admin BKK &amp; Alumni, Guru, Siswa, Alumni, dan Perusahaan Mitra.
         </p>
 
         {error && (

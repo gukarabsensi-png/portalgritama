@@ -158,7 +158,7 @@ export function AlumniSelfPortalPage() {
       const latest = trRes.data[0];
       if (latest) {
         setTracerForm({
-          statusSetelahLulus: latest.statusSetelahLulus || 'Bekerja',
+          statusSetelahLulus: coerceSelectableWorkStatus(latest.statusSetelahLulus),
           tahunMulaiBekerja: latest.tahunMulaiBekerja || new Date().getFullYear(),
           namaPerusahaan: latest.namaPerusahaan || '',
           jabatan: latest.jabatan || '',
@@ -419,8 +419,9 @@ export function AlumniSelfPortalPage() {
       alumniNama: alumni.namaLengkap,
       tahunLulus: alumni.tahunLulus,
       kompetensiKeahlian: alumni.jurusan,
-      periode: schoolSettings.tracerActivePeriod,
       ...tracerForm,
+      statusSetelahLulus: coerceSelectableWorkStatus(tracerForm.statusSetelahLulus),
+      periode: schoolSettings.tracerActivePeriod,
     });
     if (res.success) {
       showToast(res.message || 'Tracer study berhasil dikirim.', 'success');
@@ -1219,18 +1220,34 @@ export function AlumniSelfPortalPage() {
             </div>
 
             <div>
+              <label className="block text-xs font-medium mb-1">Periode Tracer</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={schoolSettings.tracerActivePeriod || ''}
+                  aria-label="Periode Tracer (terkunci oleh Super Admin dan Admin BKK)"
+                  className="w-full pl-3 pr-9 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 cursor-not-allowed"
+                />
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Terkunci &amp; tersinkronisasi otomatis ke periode aktif yang ditetapkan oleh Super Admin / Admin BKK (tidak dapat diisi manual).
+              </p>
+            </div>
+
+            <div>
               <label className="block text-xs font-medium mb-1">Status Setelah Lulus *</label>
               <select
-                value={tracerForm.statusSetelahLulus || 'Bekerja'}
+                value={coerceSelectableWorkStatus(tracerForm.statusSetelahLulus)}
                 onChange={(e) => setTracerForm({ ...tracerForm, statusSetelahLulus: e.target.value as AlumniWorkStatus })}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
                 <option value="Bekerja">Bekerja</option>
-                <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+                <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
                 <option value="Berwirausaha">Berwirausaha</option>
-                <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-                <option value="Belum bekerja">Belum bekerja</option>
-                <option value="Status lainnya">Status lainnya</option>
+                <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
               </select>
             </div>
 
@@ -1444,8 +1461,6 @@ const VALID_WORK_STATUSES: AlumniWorkStatus[] = [
   'Melanjutkan pendidikan',
   'Berwirausaha',
   'Mencari pekerjaan',
-  'Belum bekerja',
-  'Status lainnya',
 ];
 
 const VALID_VERIFY_STATUSES: AlumniVerificationStatus[] = ['Menunggu', 'Terverifikasi', 'Ditolak'];
@@ -1467,11 +1482,16 @@ function normalizeWorkStatus(raw?: string): AlumniWorkStatus | undefined {
     return 'Melanjutkan pendidikan';
   }
   if (cleaned === 'wirausaha' || cleaned.includes('usaha')) return 'Berwirausaha';
-  if (cleaned.includes('cari')) return 'Mencari pekerjaan';
-  if (cleaned.includes('belum')) return 'Belum bekerja';
-  if (cleaned.includes('lain')) return 'Status lainnya';
+  if (cleaned.includes('cari') || cleaned.includes('belum') || cleaned.includes('lain')) {
+    return 'Mencari pekerjaan';
+  }
   if (cleaned.includes('kerja')) return 'Bekerja';
   return undefined;
+}
+
+function coerceSelectableWorkStatus(raw?: string, fallback: AlumniWorkStatus = 'Bekerja'): AlumniWorkStatus {
+  const normalized = normalizeWorkStatus(raw);
+  return normalized && VALID_WORK_STATUSES.includes(normalized) ? normalized : fallback;
 }
 
 function normalizeKesesuaianChoice(raw?: string): TracerStudy['kesesuaianJurusan'] | undefined {
@@ -1615,9 +1635,13 @@ export function AlumniAdminDataPage() {
     };
   }, [printPreviewOpen]);
 
-  const canVerifyAccount = session?.user.role === 'SUPER_ADMIN' || session?.user.role === 'ADMIN_BKK';
+  const canVerifyAccount =
+    session?.user.role === 'SUPER_ADMIN' ||
+    session?.user.role === 'ADMIN_UTAMA' ||
+    session?.user.role === 'ADMIN_BKK';
   const canUpdateBkk =
     session?.user.role === 'SUPER_ADMIN' ||
+    session?.user.role === 'ADMIN_UTAMA' ||
     session?.user.role === 'ADMIN_BKK';
 
   const filtered = alumniList.filter((a) => {
@@ -1705,7 +1729,9 @@ export function AlumniAdminDataPage() {
       nomorWhatsapp: !asStr(a.nomorWhatsapp) || asStr(a.nomorWhatsapp) === '-' ? '' : asStr(a.nomorWhatsapp),
       alamat: !asStr(a.alamat) || asStr(a.alamat) === '-' ? '' : asStr(a.alamat),
       verifikasiStatus: a.verifikasiStatus || 'Menunggu',
-      statusPekerjaanSaatIni: a.statusPekerjaanSaatIni || '',
+      statusPekerjaanSaatIni: a.statusPekerjaanSaatIni
+        ? coerceSelectableWorkStatus(a.statusPekerjaanSaatIni, 'Mencari pekerjaan')
+        : '',
       companyIdSaatIni: asStr(a.companyIdSaatIni),
       perusahaanSaatIni: asStr(a.perusahaanSaatIni),
       jabatanSaatIni: asStr(a.jabatanSaatIni),
@@ -2460,7 +2486,9 @@ export function AlumniAdminDataPage() {
                           onClick={() => {
                             setSelectedAlumni(a);
                             setBkkUpdate({
-                              statusBaru: a.statusPekerjaanSaatIni || 'Bekerja',
+                              statusBaru: a.statusPekerjaanSaatIni
+                                ? coerceSelectableWorkStatus(a.statusPekerjaanSaatIni, 'Mencari pekerjaan')
+                                : 'Bekerja',
                               perusahaan: a.perusahaanSaatIni || '',
                               companyId: a.companyIdSaatIni || '',
                               jabatan: a.jabatanSaatIni || '',
@@ -2540,11 +2568,9 @@ export function AlumniAdminDataPage() {
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                 >
                   <option value="Bekerja">Bekerja</option>
-                  <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+                  <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
                   <option value="Berwirausaha">Berwirausaha</option>
-                  <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-                  <option value="Belum bekerja">Belum bekerja</option>
-                  <option value="Status lainnya">Status lainnya</option>
+                  <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
                 </select>
               </div>
               {bkkUpdate.statusBaru === 'Bekerja' && (
@@ -2869,11 +2895,9 @@ export function AlumniAdminDataPage() {
                     >
                       <option value="">-- Belum terlacak (tidak masuk Tracer) --</option>
                       <option value="Bekerja">Bekerja</option>
-                      <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+                      <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
                       <option value="Berwirausaha">Berwirausaha</option>
-                      <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-                      <option value="Belum bekerja">Belum bekerja</option>
-                      <option value="Status lainnya">Status lainnya</option>
+                      <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
                     </select>
                   </div>
 
@@ -3534,9 +3558,12 @@ export function TracerStudyManagerPage() {
     load();
   }, [adapter]);
 
+  const isSuperAdmin = session?.user.role === 'SUPER_ADMIN';
   const canConfig =
-    session?.user.role === 'SUPER_ADMIN' ||
+    isSuperAdmin ||
+    session?.user.role === 'ADMIN_UTAMA' ||
     session?.user.role === 'ADMIN_BKK';
+  const canEditPeriod = canConfig;
 
   const tahunOptions = Array.from(new Set(tracers.map((t) => Number(t.tahunLulus)).filter(Boolean))).sort((a, b) => b - a);
   const jurusanOptions = Array.from(
@@ -3650,12 +3677,17 @@ export function TracerStudyManagerPage() {
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await adapter.updateSchoolSettings({
-      tracerActivePeriod: periodInput,
+      tracerActivePeriod: canEditPeriod ? periodInput.trim() : schoolSettings.tracerActivePeriod,
       tracerAllowEdit: allowEdit,
     });
     if (res.success) {
       await refreshSchoolSettings();
-      showToast('Konfigurasi periode Tracer Study diperbarui.', 'success');
+      showToast(
+        canEditPeriod
+          ? 'Konfigurasi periode & kebijakan Tracer Study diperbarui.'
+          : 'Kebijakan pengeditan Tracer Study diperbarui.',
+        'success'
+      );
     } else {
       showToast(res.error || 'Gagal menyimpan konfigurasi.', 'error');
     }
@@ -3698,7 +3730,7 @@ export function TracerStudyManagerPage() {
     setForm({
       alumniId: t.alumniId || alumniList[0]?.id || '',
       periode: t.periode || schoolSettings.tracerActivePeriod || 'Tracer Study 2025',
-      statusSetelahLulus: t.statusSetelahLulus || 'Bekerja',
+      statusSetelahLulus: coerceSelectableWorkStatus(t.statusSetelahLulus, 'Mencari pekerjaan'),
       companyId: matchedComp?.id || t.companyId || '',
       namaPerusahaan: t.namaPerusahaan || '',
       jabatan: t.jabatan || '',
@@ -3728,9 +3760,15 @@ export function TracerStudyManagerPage() {
         : companies.find(
             (c) => normalizeTracerCompanyKey(c.namaPerusahaan) === normalizeTracerCompanyKey(form.namaPerusahaan)
           );
-      const isWorking = form.statusSetelahLulus === 'Bekerja';
-      const isStudy = form.statusSetelahLulus === 'Melanjutkan pendidikan';
-      const isEntrepreneur = form.statusSetelahLulus === 'Berwirausaha';
+      const nextStatus = coerceSelectableWorkStatus(form.statusSetelahLulus);
+      const isWorking = nextStatus === 'Bekerja';
+      const isStudy = nextStatus === 'Melanjutkan pendidikan';
+      const isEntrepreneur = nextStatus === 'Berwirausaha';
+      const lockedPeriode = canEditPeriod
+        ? form.periode.trim() || schoolSettings.tracerActivePeriod
+        : editingTracer
+        ? editingTracer.periode
+        : schoolSettings.tracerActivePeriod;
 
       const payload: Omit<
         TracerStudy,
@@ -3740,8 +3778,8 @@ export function TracerStudyManagerPage() {
         alumniNama: alm?.namaLengkap || editingTracer!.alumniNama,
         tahunLulus: alm?.tahunLulus || editingTracer!.tahunLulus,
         kompetensiKeahlian: alm?.jurusan || editingTracer!.kompetensiKeahlian,
-        periode: form.periode.trim() || schoolSettings.tracerActivePeriod,
-        statusSetelahLulus: form.statusSetelahLulus,
+        periode: lockedPeriode,
+        statusSetelahLulus: nextStatus,
         companyId: isWorking ? matchedCompany?.id || form.companyId || undefined : undefined,
         namaPerusahaan: isWorking ? form.namaPerusahaan.trim() || matchedCompany?.namaPerusahaan : undefined,
         jabatan: isWorking ? form.jabatan.trim() : undefined,
@@ -4178,7 +4216,9 @@ export function TracerStudyManagerPage() {
         });
 
         const res = await adapter.bulkImportTracerStudy(chunk, {
-          defaultPeriode: defaultPeriodeImport.trim() || schoolSettings.tracerActivePeriod,
+          defaultPeriode: canEditPeriod
+            ? defaultPeriodeImport.trim() || schoolSettings.tracerActivePeriod
+            : schoolSettings.tracerActivePeriod,
           autoCreateMissingAlumni,
           defaultPassword: defaultImportPassword.trim(),
         });
@@ -4285,13 +4325,33 @@ export function TracerStudyManagerPage() {
           className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col md:flex-row md:items-end gap-4"
         >
           <div className="flex-1">
-            <label className="block text-xs font-medium mb-1">Periode Tracer Study Aktif</label>
-            <input
-              type="text"
-              value={periodInput ?? ''}
-              onChange={(e) => setPeriodInput(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
+            <label className="block text-xs font-medium mb-1">
+              Periode Tracer Study Aktif
+              {!canEditPeriod && (
+                <span className="ml-2 text-[11px] font-normal text-slate-500">
+                  (Terkunci · Super Admin / Admin BKK)
+                </span>
+              )}
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                readOnly={!canEditPeriod}
+                disabled={!canEditPeriod}
+                value={canEditPeriod ? (periodInput ?? '') : (schoolSettings.tracerActivePeriod ?? '')}
+                onChange={(e) => {
+                  if (canEditPeriod) setPeriodInput(e.target.value);
+                }}
+                className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${
+                  canEditPeriod
+                    ? 'bg-white dark:bg-slate-950'
+                    : 'pr-9 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                }`}
+              />
+              {!canEditPeriod && (
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+              )}
+            </div>
           </div>
           <label className="flex items-center gap-2 text-xs font-medium pb-2">
             <input type="checkbox" checked={Boolean(allowEdit)} onChange={(e) => setAllowEdit(e.target.checked)} />
@@ -4351,11 +4411,9 @@ export function TracerStudyManagerPage() {
           >
             <option value="ALL">Semua Status Lulus</option>
             <option value="Bekerja">Bekerja</option>
-            <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+            <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
             <option value="Berwirausaha">Berwirausaha</option>
-            <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-            <option value="Belum bekerja">Belum bekerja</option>
-            <option value="Status lainnya">Status lainnya</option>
+            <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
           </select>
           <select
             value={filterPeriode || 'ALL'}
@@ -4521,33 +4579,58 @@ export function TracerStudyManagerPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Periode Tracer</label>
-                  <input
-                    type="text"
-                    required
-                    value={form.periode ?? ''}
-                    onChange={(e) => setForm({ ...form, periode: e.target.value })}
-                    placeholder="Contoh: Tracer Study 2025"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
+                  <label className="block text-xs font-medium mb-1">
+                    Periode Tracer
+                    {!canEditPeriod && (
+                      <span className="ml-1.5 text-[11px] font-normal text-slate-500">(Terkunci)</span>
+                    )}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      readOnly={!canEditPeriod}
+                      disabled={!canEditPeriod}
+                      value={
+                        canEditPeriod
+                          ? (form.periode ?? '')
+                          : ((editingTracer ? editingTracer.periode : schoolSettings.tracerActivePeriod) ?? '')
+                      }
+                      onChange={(e) => {
+                        if (canEditPeriod) setForm({ ...form, periode: e.target.value });
+                      }}
+                      placeholder="Contoh: Tracer Study 2025"
+                      className={`w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 ${
+                        canEditPeriod
+                          ? 'bg-white dark:bg-slate-950'
+                          : 'pr-8 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                      }`}
+                    />
+                    {!canEditPeriod && (
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                    )}
+                  </div>
+                  {!canEditPeriod && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Tersinkronisasi otomatis; hanya dapat diedit oleh Super Admin / Admin Utama / Admin BKK.
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium mb-1">Status Setelah Lulus</label>
                 <select
-                  value={form.statusSetelahLulus || 'Bekerja'}
+                  value={coerceSelectableWorkStatus(form.statusSetelahLulus)}
                   onChange={(e) =>
                     setForm({ ...form, statusSetelahLulus: e.target.value as AlumniWorkStatus })
                   }
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                 >
                   <option value="Bekerja">Bekerja</option>
-                  <option value="Melanjutkan pendidikan">Melanjutkan pendidikan</option>
+                  <option value="Melanjutkan pendidikan">Melanjutkan Pendidikan</option>
                   <option value="Berwirausaha">Berwirausaha</option>
-                  <option value="Mencari pekerjaan">Mencari pekerjaan</option>
-                  <option value="Belum bekerja">Belum bekerja</option>
-                  <option value="Status lainnya">Status lainnya</option>
+                  <option value="Mencari pekerjaan">Mencari Pekerjaan</option>
                 </select>
               </div>
 
@@ -4980,15 +5063,32 @@ export function TracerStudyManagerPage() {
                   </p>
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Periode Tracer Default (Jika Kolom Periode Kosong)
+                      Periode Tracer Default {canEditPeriod ? '(Jika Kolom Periode Kosong)' : '(Terkunci oleh Super Admin / Admin BKK)'}
                     </label>
-                    <input
-                      type="text"
-                      value={defaultPeriodeImport ?? ''}
-                      onChange={(e) => setDefaultPeriodeImport(e.target.value)}
-                      placeholder={schoolSettings.tracerActivePeriod || 'Tracer Study 2025'}
-                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        readOnly={!canEditPeriod}
+                        disabled={!canEditPeriod}
+                        value={
+                          canEditPeriod
+                            ? (defaultPeriodeImport ?? '')
+                            : (schoolSettings.tracerActivePeriod ?? '')
+                        }
+                        onChange={(e) => {
+                          if (canEditPeriod) setDefaultPeriodeImport(e.target.value);
+                        }}
+                        placeholder={schoolSettings.tracerActivePeriod || 'Tracer Study 2025'}
+                        className={`w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 ${
+                          canEditPeriod
+                            ? 'bg-white dark:bg-slate-950'
+                            : 'pr-8 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                        }`}
+                      />
+                      {!canEditPeriod && (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                      )}
+                    </div>
                   </div>
                   <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                     <input

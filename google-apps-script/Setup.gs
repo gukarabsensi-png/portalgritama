@@ -36,6 +36,9 @@ function initializeSystem() {
     insertRow_('SCHOOL_SETTINGS', {
       id: 'SCH-001',
       namaSekolah: 'Nama Sekolah Anda',
+      headline: 'Portal Berita, Informasi Sekolah & Pusat Karir Vokasi',
+      heroHeadline: 'Menghubungkan Prestasi Akademik, Karir Industri & Jejaring Alumni',
+      heroTagline: 'Pusat publikasi resmi sekolah, lowongan kerja BKK terverifikasi, serta pendataan Tracer Study lulusan secara terpadu.',
       npsn: '00000000',
       logoUrl: '',
       bannerUrl: '',

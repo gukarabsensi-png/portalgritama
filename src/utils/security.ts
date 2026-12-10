@@ -272,7 +272,8 @@ export function resizeImageToDataUrl(
   file: File,
   maxWidth = 512,
   preserveAlpha = false,
-  maxSizeMb = 4
+  maxSizeMb = 4,
+  convertWebpToJpeg = false
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
@@ -289,10 +290,15 @@ export function resizeImageToDataUrl(
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
+      const mustConvertWebp = convertWebpToJpeg && file.type === 'image/webp';
+      if (file.type === 'image/gif' && file.size <= 900 * 1024) {
+        resolve(dataUrl);
+        return;
+      }
       const img = new Image();
       img.onerror = () => reject(new Error('Berkas gambar tidak valid.'));
       img.onload = () => {
-        if (img.width <= maxWidth && img.height <= maxWidth && file.size <= 300 * 1024) {
+        if (!mustConvertWebp && img.width <= maxWidth && img.height <= maxWidth && file.size <= 300 * 1024) {
           resolve(dataUrl);
           return;
         }
@@ -305,9 +311,13 @@ export function resizeImageToDataUrl(
           resolve(dataUrl);
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const outType = preserveAlpha && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        resolve(canvas.toDataURL(outType, 0.85));
+        if (outType === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL(outType, 0.88));
       };
       img.src = dataUrl;
     };
@@ -355,6 +365,7 @@ export function createSalt(): string {
 
 export const ROLE_LABELS: Record<UserRoleCode, string> = {
   SUPER_ADMIN: 'Super Admin',
+  ADMIN_UTAMA: 'Admin Utama',
   ADMIN_BULETIN: 'Admin Buletin',
   EDITOR: 'Editor',
   PENULIS: 'Penulis',
@@ -405,6 +416,21 @@ export const ROLE_MENU_ACCESS: Record<UserRoleCode, DashboardSectionKey[]> = {
     'backup',
     'logs',
   ],
+  ADMIN_UTAMA: [
+    'overview',
+    'bulletin_overview',
+    'articles',
+    'categories',
+    'announcements',
+    'galleries',
+    'bkk_overview',
+    'companies',
+    'jobs',
+    'applications',
+    'alumni_data',
+    'tracer_study',
+    'reports',
+  ],
   ADMIN_BULETIN: ['overview', 'bulletin_overview', 'articles', 'categories', 'announcements', 'galleries'],
   EDITOR: ['overview', 'bulletin_overview', 'articles', 'categories', 'announcements'],
   PENULIS: ['overview', 'bulletin_overview', 'articles'],
@@ -427,6 +453,7 @@ export const ROLE_MENU_ACCESS: Record<UserRoleCode, DashboardSectionKey[]> = {
 
 export const ANNOUNCEMENT_MANAGE_ROLES: UserRoleCode[] = [
   'SUPER_ADMIN',
+  'ADMIN_UTAMA',
   'ADMIN_BULETIN',
   'EDITOR',
   'ADMIN_BKK',
@@ -434,6 +461,7 @@ export const ANNOUNCEMENT_MANAGE_ROLES: UserRoleCode[] = [
 
 export const COMPANY_CONTACT_ROLES: UserRoleCode[] = [
   'SUPER_ADMIN',
+  'ADMIN_UTAMA',
   'ADMIN_BKK',
   'PERUSAHAAN',
 ];
@@ -453,7 +481,7 @@ export function canViewSpecificCompanyContact(
   companyId?: string
 ): boolean {
   if (!user) return false;
-  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_BKK') {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN_UTAMA' || user.role === 'ADMIN_BKK') {
     return true;
   }
   if (user.role === 'PERUSAHAAN') {

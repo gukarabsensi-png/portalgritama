@@ -31,6 +31,7 @@ import {
   isVideoMediaUrl,
   isYouTubeUrl,
   readFileAsDataUrl,
+  resizeImageToDataUrl,
   sanitizeUrl,
   stripHtml,
 } from '../../utils/security';
@@ -156,6 +157,7 @@ export function ArticlesManagerPage() {
 
   const canApprove =
     session?.user.role === 'SUPER_ADMIN' ||
+    session?.user.role === 'ADMIN_UTAMA' ||
     session?.user.role === 'ADMIN_BULETIN' ||
     session?.user.role === 'EDITOR';
 
@@ -223,7 +225,10 @@ export function ArticlesManagerPage() {
       return;
     }
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl =
+        file.type === 'image/gif'
+          ? await readFileAsDataUrl(file)
+          : await resizeImageToDataUrl(file, 1280, true, 3, true);
       setForm((prev) => ({ ...prev, gambarUtama: dataUrl }));
       setMediaFileName(file.name);
       setVideoUrlInput('');
@@ -1245,7 +1250,7 @@ export function AnnouncementsManagerPage() {
 
       {!canManage && (
         <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200">
-          Mode Baca: Peran akun Anda hanya memiliki izin melihat pengumuman aktif. Penambahan, perubahan, dan penghapusan pengumuman tersedia untuk Super Admin, Admin Buletin, Editor, dan Admin BKK &amp; Alumni.
+          Mode Baca: Peran akun Anda hanya memiliki izin melihat pengumuman aktif. Penambahan, perubahan, dan penghapusan pengumuman tersedia untuk Super Admin, Admin Utama, Admin Buletin, Editor, dan Admin BKK &amp; Alumni.
         </div>
       )}
 
@@ -1643,7 +1648,9 @@ export function AnnouncementsManagerPage() {
 export function GalleriesManagerPage() {
   const { adapter, session, showToast, askConfirm } = usePortal();
   const canManage =
-    session?.user.role === 'SUPER_ADMIN' || session?.user.role === 'ADMIN_BULETIN';
+    session?.user.role === 'SUPER_ADMIN' ||
+    session?.user.role === 'ADMIN_UTAMA' ||
+    session?.user.role === 'ADMIN_BULETIN';
 
   const [galleries, setGalleries] = useState<Gallery[]>([]);
   const [search, setSearch] = useState('');
