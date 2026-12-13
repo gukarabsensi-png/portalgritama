@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   Bold,
@@ -32,6 +33,7 @@ interface ActiveFormats {
   justifyLeft: boolean;
   justifyCenter: boolean;
   justifyRight: boolean;
+  justifyFull: boolean;
   blockTag: string;
 }
 
@@ -44,6 +46,7 @@ const DEFAULT_FORMATS: ActiveFormats = {
   justifyLeft: false,
   justifyCenter: false,
   justifyRight: false,
+  justifyFull: false,
   blockTag: 'p',
 };
 
@@ -91,6 +94,7 @@ export function RichTextEditor({
         justifyLeft: document.queryCommandState('justifyLeft'),
         justifyCenter: document.queryCommandState('justifyCenter'),
         justifyRight: document.queryCommandState('justifyRight'),
+        justifyFull: document.queryCommandState('justifyFull'),
         blockTag: rawBlock || 'p',
       });
     } catch {
@@ -114,10 +118,19 @@ export function RichTextEditor({
     refreshActiveFormats();
   };
 
+  const ensureParagraphSeparator = () => {
+    try {
+      document.execCommand('defaultParagraphSeparator', false, 'p');
+    } catch {
+      // Abaikan jika browser tidak mendukung defaultParagraphSeparator
+    }
+  };
+
   const exec = (cmd: string, arg?: string) => {
     const el = editorRef.current;
     if (!el) return;
     el.focus();
+    ensureParagraphSeparator();
     document.execCommand(cmd, false, arg);
     syncFromDom();
   };
@@ -255,6 +268,16 @@ export function RichTextEditor({
         >
           <AlignRight className="w-4 h-4" />
         </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('justifyFull')}
+          title="Rata Kanan-Kiri (Justify)"
+          aria-label="Rata Kanan-Kiri"
+          className={toolbarBtnClass(formats.justifyFull)}
+        >
+          <AlignJustify className="w-4 h-4" />
+        </button>
 
         <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
 
@@ -306,6 +329,7 @@ export function RichTextEditor({
           role="textbox"
           aria-multiline="true"
           aria-label="Isi Berita"
+          onFocus={ensureParagraphSeparator}
           onInput={syncFromDom}
           onKeyUp={refreshActiveFormats}
           onMouseUp={refreshActiveFormats}
