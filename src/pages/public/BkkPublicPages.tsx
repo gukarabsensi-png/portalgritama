@@ -23,6 +23,7 @@ import { ShareButtons } from '../../components/common/ShareButtons';
 import { usePortal } from '../../context/PortalContext';
 import { Alumni, CareerEvent, Company, JobApplication, JobType, JobVacancy, RecruitmentSchedule } from '../../types/portal';
 import { applyDefaultSchoolMeta, updateDocumentMeta } from '../../utils/seo';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 import {
   canViewSpecificCompanyContact,
   formatTanggalId,
@@ -43,17 +44,38 @@ export function BkkPublicOverviewPage() {
   const [jobs, setJobs] = useState<JobVacancy[]>([]);
 
   useEffect(() => {
-    Promise.all([
-      adapter.getCompanies(),
-      adapter.getCareerEvents(),
-      adapter.getRecruitmentSchedules(),
-      adapter.getJobVacancies(true),
-    ]).then(([cRes, eRes, sRes, jRes]) => {
-      if (cRes.success && cRes.data) setCompanies(cRes.data);
-      if (eRes.success && eRes.data) setEvents(eRes.data);
-      if (sRes.success && sRes.data) setSchedules(sRes.data);
-      if (jRes.success && jRes.data) setJobs(jRes.data);
+    let active = true;
+    const load = async () => {
+      const snapRes = await adapter.getDashboardSnapshot();
+      if (!active) return;
+      if (snapRes.success && snapRes.data) {
+        const snap = snapRes.data;
+        setCompanies(snap.companies || []);
+        setEvents(snap.careerEvents || []);
+        setSchedules(snap.recruitmentSchedules || []);
+        setJobs(
+          (snap.jobVacancies || []).filter(
+            (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+          )
+        );
+      }
+    };
+    void load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('companies:') ||
+        key === 'careerEvents' ||
+        key === 'recruitmentSchedules' ||
+        key.startsWith('jobs:')
+      ) {
+        void load();
+      }
     });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter, session?.user.id, session?.user.role]);
 
   const handleEventRegister = async (eventId: string) => {
@@ -238,39 +260,57 @@ export function JobListingsPage({ initialJobId }: { initialJobId?: string } = {}
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    adapter.getJobVacancies(true).then((res) => {
-      if (res.success && res.data) {
-        setJobs(res.data);
+    let active = true;
+    const load = async () => {
+      const snapRes = await adapter.getDashboardSnapshot();
+      if (!active) return;
+      if (snapRes.success && snapRes.data) {
+        const snap = snapRes.data;
+        const pubJobs = (snap.jobVacancies || []).filter(
+          (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+        );
+        setJobs(pubJobs);
         const paramId = initialJobId || searchParams.get('job');
         if (paramId) {
-          const found = res.data.find((j) => j.id === paramId);
+          const found = pubJobs.find((j) => j.id === paramId);
           if (found) setSelectedJob(found);
         }
+        if (session?.user.role === 'ALUMNI') {
+          const me = (snap.alumni || [])[0];
+          setAlumniProfile(me || null);
+          if (me) {
+            setApplyProfile({
+              email: me.email || '',
+              nomorWhatsapp: me.nomorWhatsapp || '',
+              alamat: me.alamat || '',
+              keahlianText: (me.keahlian || []).join(', '),
+            });
+            setCvFileName(me.cvFileName || 'CV_Terbaru.pdf');
+            setCvUrl(me.cvUrl || '');
+            setSelectedCertIds((me.sertifikatList || []).map((c) => c.id));
+          }
+          setMyApplications(snap.jobApplications || []);
+        } else {
+          setAlumniProfile(null);
+          setMyApplications([]);
+        }
+      }
+    };
+    void load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('jobs:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('jobApps:')
+      ) {
+        void load();
       }
     });
-    if (session?.user.role === 'ALUMNI') {
-      Promise.all([adapter.getAlumni(), adapter.getJobApplications()]).then(([alRes, appRes]) => {
-        const me = alRes.success && alRes.data ? alRes.data[0] : undefined;
-        setAlumniProfile(me || null);
-        if (me) {
-          setApplyProfile({
-            email: me.email || '',
-            nomorWhatsapp: me.nomorWhatsapp || '',
-            alamat: me.alamat || '',
-            keahlianText: (me.keahlian || []).join(', '),
-          });
-          setCvFileName(me.cvFileName || 'CV_Terbaru.pdf');
-          setCvUrl(me.cvUrl || '');
-          setSelectedCertIds((me.sertifikatList || []).map((c) => c.id));
-        }
-        if (appRes.success && appRes.data) {
-          setMyApplications(appRes.data);
-        }
-      });
-    } else {
-      setAlumniProfile(null);
-      setMyApplications([]);
-    }
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter, initialJobId, searchParams, session?.user.id, session?.user.role]);
 
   useEffect(() => {
@@ -911,34 +951,48 @@ export function JobDetailPage() {
 
   useEffect(() => {
     let active = true;
-    adapter.getJobVacancies(true).then((res) => {
+    const load = async () => {
+      const snapRes = await adapter.getDashboardSnapshot();
       if (!active) return;
-      if (res.success && res.data) {
-        const found = res.data.find((j) => j.id === id);
+      if (snapRes.success && snapRes.data) {
+        const snap = snapRes.data;
+        const pubJobs = (snap.jobVacancies || []).filter(
+          (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+        );
+        const found = pubJobs.find((j) => j.id === id);
         if (!found) {
           setNotFound(true);
         } else {
           setJob(found);
           setNotFound(false);
         }
+        if (session?.user.role === 'ALUMNI') {
+          const me = (snap.alumni || [])[0];
+          setAlumniProfile(me || null);
+          if (me) {
+            setCvFileName(me.cvFileName || 'CV_Terbaru.pdf');
+            setCvUrl(me.cvUrl || '');
+          }
+          setMyApplications(snap.jobApplications || []);
+        }
       } else {
         setNotFound(true);
       }
+    };
+    void load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('jobs:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('jobApps:')
+      ) {
+        void load();
+      }
     });
-    if (session?.user.role === 'ALUMNI') {
-      Promise.all([adapter.getAlumni(), adapter.getJobApplications()]).then(([alRes, appRes]) => {
-        if (!active) return;
-        const me = alRes.success && alRes.data ? alRes.data[0] : undefined;
-        setAlumniProfile(me || null);
-        if (me) {
-          setCvFileName(me.cvFileName || 'CV_Terbaru.pdf');
-          setCvUrl(me.cvUrl || '');
-        }
-        if (appRes.success && appRes.data) setMyApplications(appRes.data);
-      });
-    }
     return () => {
       active = false;
+      unsub();
     };
   }, [adapter, id, session?.user.id, session?.user.role]);
 
