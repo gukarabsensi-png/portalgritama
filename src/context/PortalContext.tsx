@@ -6,6 +6,7 @@ import { getPortalAdapter } from '../services';
 import { AuthSession, SchoolSettings } from '../types/portal';
 import { DEFAULT_SOCIAL_MEDIA_SETTINGS, normalizeSocialMediaSettings } from '../utils/security';
 import { applyDefaultSchoolMeta } from '../utils/seo';
+import { subscribeSwrUpdates } from '../utils/swrCache';
 
 interface ToastItem {
   id: string;
@@ -178,6 +179,11 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     applyDefaultSchoolMeta(INITIAL_SCHOOL_SETTINGS_BY_MODE);
     refreshSchoolSettings();
     refreshSession();
+    return subscribeSwrUpdates((key) => {
+      if (key === 'schoolSettings') {
+        void refreshSchoolSettings();
+      }
+    });
   }, [refreshSchoolSettings, refreshSession]);
 
   useEffect(() => {
