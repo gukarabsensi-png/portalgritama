@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, GraduationCap, UserPlus } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 import { TracerStatistics } from '../../types/portal';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 const JURUSAN_LIST = [
   'Rekayasa Perangkat Lunak',
@@ -40,9 +41,22 @@ export function AlumniPublicPage() {
   });
 
   useEffect(() => {
-    adapter.getTracerStatistics().then((res) => {
-      if (res.success && res.data) setStats(res.data);
+    let active = true;
+    const load = () => {
+      adapter.getTracerStatistics().then((res) => {
+        if (active && res.success && res.data) setStats(res.data);
+      });
+    };
+    load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('tracerStats:') || key.startsWith('snapshot:')) {
+        load();
+      }
     });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter]);
 
   const handleRegister = async (e: React.FormEvent) => {
