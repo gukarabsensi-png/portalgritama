@@ -61,6 +61,7 @@ import {
   resizeImageToDataUrl,
   sanitizeUrl,
 } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 export function AlumniSelfPortalPage() {
   const { adapter, session, schoolSettings, showToast, askConfirm, refreshSession } = usePortal();
@@ -131,14 +132,26 @@ export function AlumniSelfPortalPage() {
   });
 
   const loadData = async () => {
-    const [alRes, snapRes, appRes, trRes] = await Promise.all([
-      adapter.getAlumni(),
-      adapter.getDashboardSnapshot(),
-      adapter.getJobApplications(),
-      adapter.getTracerStudies(),
-    ]);
-    if (alRes.success && alRes.data && alRes.data[0]) {
-      const me = alRes.data[0];
+    const snapRes = await adapter.getDashboardSnapshot();
+    const snap = snapRes.success ? snapRes.data : undefined;
+
+    let alumniList = snap?.alumni;
+    let appList = snap?.jobApplications;
+    let tracerList = snap?.tracerStudies;
+
+    if (!snap || !Array.isArray(alumniList) || alumniList.length === 0) {
+      const [alRes, appRes, trRes] = await Promise.all([
+        adapter.getAlumni(),
+        adapter.getJobApplications(),
+        adapter.getTracerStudies(),
+      ]);
+      if (alRes.success && alRes.data) alumniList = alRes.data;
+      if (appRes.success && appRes.data) appList = appRes.data;
+      if (trRes.success && trRes.data) tracerList = trRes.data;
+    }
+
+    if (alumniList && alumniList[0]) {
+      const me = alumniList[0];
       setAlumni(me);
       setProfileForm({
         email: me.email || '',
@@ -147,15 +160,15 @@ export function AlumniSelfPortalPage() {
         keahlianText: (me.keahlian || []).join(', '),
         sedangMencariKerja: Boolean(me.sedangMencariKerja),
       });
-      if (snapRes.success && snapRes.data) {
-        setEducations(snapRes.data.alumniEducation.filter((e) => e.alumniId === me.id));
-        setEmployments(snapRes.data.alumniEmployment.filter((e) => e.alumniId === me.id));
+      if (snap) {
+        setEducations((snap.alumniEducation || []).filter((e) => e.alumniId === me.id));
+        setEmployments((snap.alumniEmployment || []).filter((e) => e.alumniId === me.id));
       }
     }
-    if (appRes.success && appRes.data) setApplications(appRes.data);
-    if (trRes.success && trRes.data) {
-      setTracers(trRes.data);
-      const latest = trRes.data[0];
+    if (Array.isArray(appList)) setApplications(appList);
+    if (Array.isArray(tracerList)) {
+      setTracers(tracerList);
+      const latest = tracerList[0];
       if (latest) {
         setTracerForm({
           statusSetelahLulus: coerceSelectableWorkStatus(latest.statusSetelahLulus),
@@ -181,7 +194,17 @@ export function AlumniSelfPortalPage() {
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    return subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('jobApps:') ||
+        key.startsWith('tracers:')
+      ) {
+        void loadData();
+      }
+    });
   }, [adapter, session?.user.id]);
 
   if (!alumni) {
