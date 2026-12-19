@@ -41,6 +41,12 @@ import {
   PortalDataAdapter,
   TracerFilterParams,
 } from './dataAdapter';
+import {
+  clearAllSwrEntries,
+  notifySwrUpdate,
+  readSwrEntry,
+  writeSwrEntry,
+} from '../utils/swrCache';
 
 declare global {
   interface Window {
@@ -132,26 +138,34 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   private clearCache(): void {
     this.readCache.clear();
     this.inflightCache.clear();
+    clearAllSwrEntries();
   }
 
-  private setCachedResponse<T>(cacheKey: string, ttlMs: number, response: ApiResponse<T>): void {
+  private setCachedResponse<T>(
+    cacheKey: string,
+    ttlMs: number,
+    response: ApiResponse<T>,
+    swrScope = this.getScopeKey(),
+    persist = true
+  ): void {
     if (response && response.success) {
       this.readCache.set(cacheKey, {
         expiresAt: Date.now() + ttlMs,
         response: response as ApiResponse<unknown>,
       });
+      if (persist) {
+        writeSwrEntry(swrScope, cacheKey, ttlMs, response);
+      }
     }
   }
 
-  private async cachedRead<T>(
+  private fetchAndCache<T>(
     cacheKey: string,
     ttlMs: number,
-    fetcher: () => Promise<ApiResponse<T>>
+    fetcher: () => Promise<ApiResponse<T>>,
+    swrScope: string,
+    notifyOnComplete: boolean
   ): Promise<ApiResponse<T>> {
-    const cached = this.readCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.response as ApiResponse<T>;
-    }
     const existingInflight = this.inflightCache.get(cacheKey);
     if (existingInflight) {
       return existingInflight as Promise<ApiResponse<T>>;
@@ -159,7 +173,10 @@ export class AppsScriptAdapter implements PortalDataAdapter {
     const promise = fetcher()
       .then((res) => {
         if (res && res.success) {
-          this.setCachedResponse(cacheKey, ttlMs, res);
+          this.setCachedResponse(cacheKey, ttlMs, res, swrScope, true);
+          if (notifyOnComplete) {
+            notifySwrUpdate(cacheKey);
+          }
         }
         return res;
       })
@@ -168,6 +185,33 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       });
     this.inflightCache.set(cacheKey, promise as Promise<ApiResponse<unknown>>);
     return promise;
+  }
+
+  private async cachedRead<T>(
+    cacheKey: string,
+    ttlMs: number,
+    fetcher: () => Promise<ApiResponse<T>>
+  ): Promise<ApiResponse<T>> {
+    const swrScope = this.getScopeKey();
+    const now = Date.now();
+    const mem = this.readCache.get(cacheKey);
+    if (mem && mem.expiresAt > now) {
+      return mem.response as ApiResponse<T>;
+    }
+
+    const persisted = readSwrEntry<ApiResponse<T>>(swrScope, cacheKey);
+    if (persisted && persisted.response && persisted.response.success) {
+      this.readCache.set(cacheKey, {
+        expiresAt: persisted.freshUntil,
+        response: persisted.response as ApiResponse<unknown>,
+      });
+      if (persisted.freshUntil <= now) {
+        void this.fetchAndCache(cacheKey, ttlMs, fetcher, swrScope, true);
+      }
+      return persisted.response;
+    }
+
+    return this.fetchAndCache(cacheKey, ttlMs, fetcher, swrScope, false);
   }
 
   private async mutateAndInvalidate<T>(action: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
@@ -179,19 +223,20 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   }
 
   private warmCachesFromSnapshot(snap: PortalDatabase, scope: string): void {
-    const shortTtl = 60_000;
-    const staticTtl = 180_000;
+    const shortTtl = 120_000;
+    const staticTtl = 300_000;
     if (snap.schoolSettings) {
-      this.setCachedResponse('schoolSettings', staticTtl, { success: true, data: snap.schoolSettings });
+      this.setCachedResponse('schoolSettings', staticTtl, { success: true, data: snap.schoolSettings }, scope);
+      notifySwrUpdate('schoolSettings');
     }
     if (Array.isArray(snap.categories)) {
-      this.setCachedResponse('categories', staticTtl, { success: true, data: snap.categories });
+      this.setCachedResponse('categories', staticTtl, { success: true, data: snap.categories }, scope);
     }
     if (Array.isArray(snap.tags)) {
-      this.setCachedResponse('tags', staticTtl, { success: true, data: snap.tags });
+      this.setCachedResponse('tags', staticTtl, { success: true, data: snap.tags }, scope);
     }
     if (Array.isArray(snap.jobCategories)) {
-      this.setCachedResponse('jobCategories', staticTtl, { success: true, data: snap.jobCategories });
+      this.setCachedResponse('jobCategories', staticTtl, { success: true, data: snap.jobCategories }, scope);
     }
     if (Array.isArray(snap.articles)) {
       const pubArticles = snap.articles
@@ -199,7 +244,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         .sort((a, b) =>
           String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''))
         );
-      this.setCachedResponse(`articles:pub:${scope}`, shortTtl, { success: true, data: pubArticles });
+      this.setCachedResponse(`articles:pub:${scope}`, shortTtl, { success: true, data: pubArticles }, scope);
     }
     if (Array.isArray(snap.announcements)) {
       const pubAnn = snap.announcements
@@ -207,32 +252,48 @@ export class AppsScriptAdapter implements PortalDataAdapter {
         .sort((a, b) =>
           String(b.createdAt || b.tanggalMulai || '').localeCompare(String(a.createdAt || a.tanggalMulai || ''))
         );
-      this.setCachedResponse(`announcements:pub:${scope}`, shortTtl, { success: true, data: pubAnn });
+      this.setCachedResponse(`announcements:pub:${scope}`, shortTtl, { success: true, data: pubAnn }, scope);
     }
     if (Array.isArray(snap.galleries)) {
       const pubGal = snap.galleries.filter((g) => g.status === 'Published');
-      this.setCachedResponse(`galleries:pub:${scope}`, shortTtl, { success: true, data: pubGal });
+      this.setCachedResponse(`galleries:pub:${scope}`, shortTtl, { success: true, data: pubGal }, scope);
     }
     if (Array.isArray(snap.companies)) {
-      this.setCachedResponse(`companies:${scope}`, shortTtl, { success: true, data: snap.companies });
+      this.setCachedResponse(`companies:${scope}`, shortTtl, { success: true, data: snap.companies }, scope);
     }
     if (Array.isArray(snap.jobVacancies)) {
       const pubJobs = snap.jobVacancies.filter(
         (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
       );
-      this.setCachedResponse(`jobs:pub:${scope}`, shortTtl, { success: true, data: pubJobs });
+      this.setCachedResponse(`jobs:pub:${scope}`, shortTtl, { success: true, data: pubJobs }, scope);
       if (scope === 'anon') {
-        this.setCachedResponse(`jobs:all:${scope}`, shortTtl, { success: true, data: pubJobs });
+        this.setCachedResponse(`jobs:all:${scope}`, shortTtl, { success: true, data: pubJobs }, scope);
       }
     }
     if (Array.isArray(snap.careerEvents)) {
-      this.setCachedResponse('careerEvents', shortTtl, { success: true, data: snap.careerEvents });
+      this.setCachedResponse('careerEvents', shortTtl, { success: true, data: snap.careerEvents }, scope);
     }
     if (Array.isArray(snap.recruitmentSchedules)) {
-      this.setCachedResponse('recruitmentSchedules', shortTtl, {
-        success: true,
-        data: snap.recruitmentSchedules,
-      });
+      this.setCachedResponse(
+        'recruitmentSchedules',
+        shortTtl,
+        { success: true, data: snap.recruitmentSchedules },
+        scope
+      );
+    }
+    if (snap.tracerStatistics) {
+      this.setCachedResponse('tracerStats:{}', staticTtl, { success: true, data: snap.tracerStatistics }, scope);
+    }
+    if (scope !== 'anon') {
+      if (Array.isArray(snap.alumni)) {
+        this.setCachedResponse(`alumni:${scope}`, shortTtl, { success: true, data: snap.alumni }, scope);
+      }
+      if (Array.isArray(snap.jobApplications)) {
+        this.setCachedResponse(`jobApps:${scope}`, shortTtl, { success: true, data: snap.jobApplications }, scope);
+      }
+      if (Array.isArray(snap.tracerStudies)) {
+        this.setCachedResponse(`tracers:${scope}`, shortTtl, { success: true, data: snap.tracerStudies }, scope);
+      }
     }
   }
 
@@ -323,7 +384,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
 
   getDashboardSnapshot = () => {
     const scope = this.getScopeKey();
-    return this.cachedRead(`snapshot:${scope}`, 60_000, async () => {
+    return this.cachedRead(`snapshot:${scope}`, 120_000, async () => {
       const res = await callGas<PortalDatabase>('getDashboardSnapshot', this.token);
       if (res.success && res.data) {
         this.warmCachesFromSnapshot(res.data, scope);
