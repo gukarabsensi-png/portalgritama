@@ -544,6 +544,7 @@ export interface PortalDatabase {
   notifications: AppNotification[];
   mediaFiles: MediaFile[];
   settings: SystemSetting[];
+  tracerStatistics?: TracerStatistics;
 }
 
 export interface AuthSession {
