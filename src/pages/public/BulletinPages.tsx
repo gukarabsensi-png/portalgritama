@@ -34,6 +34,7 @@ import {
   resolveArticleShareImageUrl,
   updateDocumentMeta,
 } from '../../utils/seo';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 export function ArticleListPage({
   pageTitle,
@@ -56,9 +57,17 @@ export function ArticleListPage({
   }, [searchParams]);
 
   useEffect(() => {
-    Promise.all([adapter.getArticles(true), adapter.getCategories()]).then(([aRes, cRes]) => {
-      if (aRes.success && aRes.data) setArticles(aRes.data);
-      if (cRes.success && cRes.data) setCategories(cRes.data);
+    const loadArticles = () => {
+      Promise.all([adapter.getArticles(true), adapter.getCategories()]).then(([aRes, cRes]) => {
+        if (aRes.success && aRes.data) setArticles(aRes.data);
+        if (cRes.success && cRes.data) setCategories(cRes.data);
+      });
+    };
+    loadArticles();
+    return subscribeSwrUpdates((key) => {
+      if (key.startsWith('articles:') || key === 'categories' || key.startsWith('snapshot:')) {
+        loadArticles();
+      }
     });
   }, [adapter]);
 
@@ -268,14 +277,15 @@ export function ArticleDetailPage() {
   const [notFound, setNotFound] = useState(false);
 
   const loadData = async () => {
-    const [snapRes, catRes] = await Promise.all([adapter.getDashboardSnapshot(), adapter.getCategories()]);
-    if (catRes.success && catRes.data) setCategories(catRes.data);
+    const snapRes = await adapter.getDashboardSnapshot();
     if (snapRes.success && snapRes.data) {
+      setCategories(snapRes.data.categories || []);
       const found = snapRes.data.articles.find((a) => a.slug === slug && a.status === 'Published');
       if (!found) {
         setNotFound(true);
         return;
       }
+      setNotFound(false);
       setArticle(found);
       setComments(snapRes.data.comments.filter((c) => c.articleId === found.id && c.status === 'Approved'));
     }
@@ -283,6 +293,11 @@ export function ArticleDetailPage() {
 
   useEffect(() => {
     loadData();
+    return subscribeSwrUpdates((key) => {
+      if (key.startsWith('snapshot:')) {
+        void loadData();
+      }
+    });
   }, [slug]);
 
   useEffect(() => {
