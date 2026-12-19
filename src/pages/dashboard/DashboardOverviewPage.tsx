@@ -26,6 +26,7 @@ import {
 import { usePortal } from '../../context/PortalContext';
 import { PortalDatabase, TracerStatistics } from '../../types/portal';
 import { formatTanggalId, ROLE_LABELS } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 export function DashboardOverviewPage() {
   const { adapter, session, schoolSettings, askConfirm, showToast, refreshSchoolSettings } = usePortal();
@@ -33,16 +34,25 @@ export function DashboardOverviewPage() {
   const [stats, setStats] = useState<TracerStatistics | null>(null);
 
   const loadOverview = useCallback(async () => {
-    const [sRes, tRes] = await Promise.all([
-      adapter.getDashboardSnapshot(),
-      adapter.getTracerStatistics(),
-    ]);
-    if (sRes.success && sRes.data) setDb(sRes.data);
+    const sRes = await adapter.getDashboardSnapshot();
+    if (sRes.success && sRes.data) {
+      setDb(sRes.data);
+      if (sRes.data.tracerStatistics) {
+        setStats(sRes.data.tracerStatistics);
+        return;
+      }
+    }
+    const tRes = await adapter.getTracerStatistics();
     if (tRes.success && tRes.data) setStats(tRes.data);
   }, [adapter]);
 
   useEffect(() => {
-    loadOverview();
+    void loadOverview();
+    return subscribeSwrUpdates((key) => {
+      if (key.startsWith('snapshot:') || key.startsWith('tracerStats:')) {
+        void loadOverview();
+      }
+    });
   }, [loadOverview]);
 
   const handleResetAllData = () => {
