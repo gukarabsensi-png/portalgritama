@@ -34,6 +34,8 @@ import {
   stripHtml,
 } from '../../utils/security';
 
+import { subscribeSwrUpdates } from '../../utils/swrCache';
+
 export function HomePage() {
   const { adapter, schoolSettings } = usePortal();
   const [articles, setArticles] = useState<Article[]>([]);
@@ -47,12 +49,9 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    async function load() {
-      setLoading(true);
-      const [snapRes, statRes] = await Promise.all([
-        adapter.getDashboardSnapshot(),
-        adapter.getTracerStatistics(),
-      ]);
+    async function load(silent = false) {
+      if (!silent) setLoading(true);
+      const snapRes = await adapter.getDashboardSnapshot();
       if (!active) return;
       if (snapRes.success && snapRes.data) {
         const snap = snapRes.data;
@@ -82,13 +81,26 @@ export function HomePage() {
         );
         setCompanies(snap.companies);
         setEvents(snap.careerEvents);
+        if (snap.tracerStatistics) {
+          setStats(snap.tracerStatistics);
+          setLoading(false);
+          return;
+        }
       }
+      const statRes = await adapter.getTracerStatistics();
+      if (!active) return;
       if (statRes.success && statRes.data) setStats(statRes.data);
       setLoading(false);
     }
     load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('snapshot:') || key.startsWith('tracerStats:')) {
+        void load(true);
+      }
+    });
     return () => {
       active = false;
+      unsub();
     };
   }, [adapter]);
 
