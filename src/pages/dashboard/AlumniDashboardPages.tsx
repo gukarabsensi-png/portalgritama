@@ -60,6 +60,8 @@ import {
   getEffectiveJobStatus,
   isPdfUrl,
   MAX_IMAGE_FILE_BYTES,
+  OPTIMIZED_IMAGE_TARGET_BYTES,
+  OPTIMIZED_IMAGE_TARGET_MB,
   readFileAsDataUrl,
   resizeImageToDataUrl,
   sanitizeUrl,
@@ -233,16 +235,17 @@ export function AlumniSelfPortalPage() {
     if (!file) return;
     setUploadingPhoto(true);
     try {
-      const wasLarge = file.size > MAX_IMAGE_FILE_BYTES;
-      const optimized = await resizeImageToDataUrl(file, 512, false, 1);
+      const wasLarge = file.size > OPTIMIZED_IMAGE_TARGET_BYTES || file.type !== 'image/webp';
+      const optimized = await resizeImageToDataUrl(file, 512, false, OPTIMIZED_IMAGE_TARGET_MB, false);
+      const outBytes = estimateDataUrlBytes(optimized);
       const res = await adapter.updateAlumniProfile(alumni.id, { fotoProfil: optimized });
       if (res.success) {
         await Promise.all([loadData(), refreshSession()]);
         showToast(
-          wasLarge
-            ? `Foto profil melebihi 1 MB (${formatFileSize(file.size)}) dan otomatis dikompres menjadi ${formatFileSize(
-                estimateDataUrlBytes(optimized)
-              )}.`
+          wasLarge && outBytes < file.size
+            ? `Foto profil otomatis dikompres dari ${formatFileSize(file.size)} menjadi ${formatFileSize(
+                outBytes
+              )} (WebP).`
             : 'Foto profil alumni berhasil diperbarui.',
           'success'
         );
