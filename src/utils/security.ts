@@ -268,8 +268,30 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export const MAX_IMAGE_FILE_BYTES = 1 * 1024 * 1024; // 1 MB maksimal hasil foto
+export const MAX_IMAGE_FILE_BYTES = 1 * 1024 * 1024; // 1 MB batas keras server
+export const OPTIMIZED_IMAGE_TARGET_BYTES = 280 * 1024; // Target kompres otomatis 280 KB (rentang 200-300 KB)
+export const OPTIMIZED_IMAGE_TARGET_MB = OPTIMIZED_IMAGE_TARGET_BYTES / (1024 * 1024);
 export const MAX_IMAGE_INPUT_BYTES = 25 * 1024 * 1024; // 25 MB batas aman input sebelum kompres otomatis
+
+let cachedWebpSupport: boolean | null = null;
+
+function supportsWebpEncoding(): boolean {
+  if (cachedWebpSupport !== null) return cachedWebpSupport;
+  if (typeof document === 'undefined') {
+    cachedWebpSupport = false;
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2;
+    canvas.height = 2;
+    const dataUrl = canvas.toDataURL('image/webp', 0.8);
+    cachedWebpSupport = dataUrl.startsWith('data:image/webp');
+  } catch {
+    cachedWebpSupport = false;
+  }
+  return cachedWebpSupport;
+}
 
 export function estimateDataUrlBytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(',');
@@ -290,7 +312,7 @@ export function formatFileSize(bytes: number): string {
 function encodeCanvasToDataUrl(
   img: HTMLImageElement,
   scale: number,
-  outType: 'image/png' | 'image/jpeg',
+  outType: 'image/webp' | 'image/png' | 'image/jpeg',
   quality?: number
 ): string | null {
   const canvas = document.createElement('canvas');
@@ -303,16 +325,21 @@ function encodeCanvasToDataUrl(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return outType === 'image/jpeg'
-    ? canvas.toDataURL('image/jpeg', quality ?? 0.85)
-    : canvas.toDataURL('image/png');
+  if (outType === 'image/png') {
+    return canvas.toDataURL('image/png');
+  }
+  const encoded = canvas.toDataURL(outType, quality ?? 0.82);
+  if (outType === 'image/webp' && !encoded.startsWith('data:image/webp')) {
+    return null;
+  }
+  return encoded;
 }
 
 export function resizeImageToDataUrl(
   file: File,
-  maxWidth = 512,
+  maxWidth = 1280,
   preserveAlpha = false,
-  maxSizeMb = 1,
+  maxSizeMb = OPTIMIZED_IMAGE_TARGET_MB,
   convertWebpToJpeg = false
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -333,6 +360,7 @@ export function resizeImageToDataUrl(
     }
 
     const targetMaxBytes = Math.max(64 * 1024, Math.round(maxSizeMb * 1024 * 1024));
+    const canEncodeWebp = !convertWebpToJpeg && supportsWebpEncoding();
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.onload = () => {
@@ -347,22 +375,65 @@ export function resizeImageToDataUrl(
       img.onerror = () => reject(new Error('Berkas gambar tidak valid.'));
       img.onload = () => {
         const withinDimensions = img.width <= maxWidth && img.height <= maxWidth;
-        if (!mustConvertWebp && withinDimensions && file.size <= targetMaxBytes) {
+        const alreadyWebp = file.type === 'image/webp';
+        if (
+          !mustConvertWebp &&
+          withinDimensions &&
+          file.size <= targetMaxBytes &&
+          (!canEncodeWebp || alreadyWebp)
+        ) {
           resolve(dataUrl);
           return;
         }
 
         const baseScale = Math.min(1, maxWidth / Math.max(img.width, img.height, 1));
         const minScale = Math.min(1, 240 / Math.max(img.width, img.height, 1));
-        const preferredType: 'image/png' | 'image/jpeg' =
-          preserveAlpha && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        let smallestCandidate = '';
+        let smallestBytes = Number.POSITIVE_INFINITY;
 
-        // 1) Jika PNG transparan (mis. logo sekolah), coba pertahankan PNG dahulu
-        if (preferredType === 'image/png') {
+        const trackCandidate = (candidate: string | null): number => {
+          if (!candidate) return Number.POSITIVE_INFINITY;
+          const bytes = estimateDataUrlBytes(candidate);
+          if (bytes < smallestBytes) {
+            smallestBytes = bytes;
+            smallestCandidate = candidate;
+          }
+          return bytes;
+        };
+
+        // 1) Utamakan WebP (ringan, dukung transparansi PNG, target <= 280 KB)
+        if (canEncodeWebp) {
+          const initialQualities = [0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34];
+          const fallbackQualities = [0.72, 0.58, 0.46, 0.36, 0.28];
+          let currentScale = baseScale;
+
+          for (let scalePass = 0; scalePass < 7; scalePass += 1) {
+            const qualities = scalePass === 0 ? initialQualities : fallbackQualities;
+            for (const q of qualities) {
+              const candidate = encodeCanvasToDataUrl(img, currentScale, 'image/webp', q);
+              const bytes = trackCandidate(candidate);
+              if (candidate && bytes <= targetMaxBytes) {
+                // Jika file asli sudah <= targetMaxBytes dan dalam batas dimensi, ambil yang lebih kecil
+                if (withinDimensions && file.size <= targetMaxBytes && file.size <= bytes) {
+                  resolve(dataUrl);
+                } else {
+                  resolve(candidate);
+                }
+                return;
+              }
+            }
+            if (currentScale <= minScale) break;
+            currentScale = Math.max(minScale, currentScale * 0.76);
+          }
+        }
+
+        // 2) Fallback PNG transparan bila WebP tidak tersedia pada browser lama
+        if (preserveAlpha && file.type === 'image/png' && !canEncodeWebp) {
           let pngScale = baseScale;
           for (let attempt = 0; attempt < 4; attempt += 1) {
             const candidate = encodeCanvasToDataUrl(img, pngScale, 'image/png');
-            if (candidate && estimateDataUrlBytes(candidate) <= targetMaxBytes) {
+            const bytes = trackCandidate(candidate);
+            if (candidate && bytes <= targetMaxBytes) {
               resolve(candidate);
               return;
             }
@@ -371,19 +442,17 @@ export function resizeImageToDataUrl(
           }
         }
 
-        // 2) Kompres otomatis JPEG bertahap (kualitas lalu dimensi) hingga <= targetMaxBytes
-        const initialQualities = [0.86, 0.78, 0.7, 0.62, 0.54, 0.45, 0.36];
-        const fallbackQualities = [0.76, 0.62, 0.48, 0.36, 0.28];
+        // 3) Fallback kompres otomatis JPEG bertahap (kualitas lalu dimensi) hingga <= targetMaxBytes
+        const initialQualities = [0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34];
+        const fallbackQualities = [0.72, 0.58, 0.46, 0.36, 0.28];
         let currentScale = baseScale;
-        let lastCandidate = '';
 
         for (let scalePass = 0; scalePass < 7; scalePass += 1) {
           const qualities = scalePass === 0 ? initialQualities : fallbackQualities;
           for (const q of qualities) {
             const candidate = encodeCanvasToDataUrl(img, currentScale, 'image/jpeg', q);
-            if (!candidate) continue;
-            lastCandidate = candidate;
-            if (estimateDataUrlBytes(candidate) <= targetMaxBytes) {
+            const bytes = trackCandidate(candidate);
+            if (candidate && bytes <= targetMaxBytes) {
               resolve(candidate);
               return;
             }
@@ -392,8 +461,8 @@ export function resizeImageToDataUrl(
           currentScale = Math.max(minScale, currentScale * 0.76);
         }
 
-        if (lastCandidate && estimateDataUrlBytes(lastCandidate) <= targetMaxBytes) {
-          resolve(lastCandidate);
+        if (smallestCandidate && smallestBytes <= MAX_IMAGE_FILE_BYTES) {
+          resolve(smallestCandidate);
           return;
         }
         reject(
