@@ -54,9 +54,12 @@ import {
   parseCsvText,
 } from '../../utils/exportUtils';
 import {
+  estimateDataUrlBytes,
+  formatFileSize,
   formatTanggalId,
   getEffectiveJobStatus,
   isPdfUrl,
+  MAX_IMAGE_FILE_BYTES,
   readFileAsDataUrl,
   resizeImageToDataUrl,
   sanitizeUrl,
@@ -230,11 +233,19 @@ export function AlumniSelfPortalPage() {
     if (!file) return;
     setUploadingPhoto(true);
     try {
-      const optimized = await resizeImageToDataUrl(file, 512, false, 4);
+      const wasLarge = file.size > MAX_IMAGE_FILE_BYTES;
+      const optimized = await resizeImageToDataUrl(file, 512, false, 1);
       const res = await adapter.updateAlumniProfile(alumni.id, { fotoProfil: optimized });
       if (res.success) {
         await Promise.all([loadData(), refreshSession()]);
-        showToast('Foto profil alumni berhasil diperbarui.', 'success');
+        showToast(
+          wasLarge
+            ? `Foto profil melebihi 1 MB (${formatFileSize(file.size)}) dan otomatis dikompres menjadi ${formatFileSize(
+                estimateDataUrlBytes(optimized)
+              )}.`
+            : 'Foto profil alumni berhasil diperbarui.',
+          'success'
+        );
       } else {
         showToast(res.error || 'Gagal menyimpan foto profil.', 'error');
       }
@@ -1635,20 +1646,32 @@ export function AlumniAdminDataPage() {
   });
 
   const load = async () => {
-    const [aRes, cRes, jRes, tRes] = await Promise.all([
-      adapter.getAlumni(),
-      adapter.getCompanies(),
-      adapter.getJobVacancies(true),
-      adapter.getTracerStudies(),
-    ]);
-    if (aRes.success && aRes.data) setAlumniList(aRes.data);
-    if (cRes.success && cRes.data) setCompanies(cRes.data);
-    if (jRes.success && jRes.data) setJobs(jRes.data);
-    if (tRes.success && tRes.data) setTracers(tRes.data);
+    const snapRes = await adapter.getDashboardSnapshot();
+    if (snapRes.success && snapRes.data) {
+      setAlumniList(snapRes.data.alumni || []);
+      setCompanies(snapRes.data.companies || []);
+      const pubJobs = (snapRes.data.jobVacancies || []).filter(
+        (j) => j.status === 'Active' || j.status === 'Closed' || j.status === 'Expired'
+      );
+      setJobs(pubJobs);
+      setTracers(snapRes.data.tracerStudies || []);
+    }
   };
 
   useEffect(() => {
     load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('companies:') ||
+        key.startsWith('jobs:') ||
+        key.startsWith('tracers:')
+      ) {
+        load();
+      }
+    });
+    return unsub;
   }, [adapter]);
 
   useEffect(() => {
@@ -3559,15 +3582,11 @@ export function TracerStudyManagerPage() {
   }, [printPreviewOpen]);
 
   const load = async () => {
-    const [tRes, aRes, cRes] = await Promise.all([
-      adapter.getTracerStudies(),
-      adapter.getAlumni(),
-      adapter.getCompanies(),
-    ]);
-    if (tRes.success && tRes.data) setTracers(tRes.data);
-    if (cRes.success && cRes.data) setCompanies(cRes.data);
-    if (aRes.success && aRes.data) {
-      const list = aRes.data;
+    const snapRes = await adapter.getDashboardSnapshot();
+    if (snapRes.success && snapRes.data) {
+      setTracers(snapRes.data.tracerStudies || []);
+      setCompanies(snapRes.data.companies || []);
+      const list = snapRes.data.alumni || [];
       setAlumniList(list);
       setForm((prev) => {
         if (list.length === 0) return { ...prev, alumniId: '' };
@@ -3579,6 +3598,17 @@ export function TracerStudyManagerPage() {
 
   useEffect(() => {
     load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('tracers:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('companies:')
+      ) {
+        load();
+      }
+    });
+    return unsub;
   }, [adapter]);
 
   const isSuperAdmin = session?.user.role === 'SUPER_ADMIN';
