@@ -42,15 +42,20 @@ export function AlumniPublicPage() {
 
   useEffect(() => {
     let active = true;
-    const load = () => {
-      adapter.getTracerStatistics().then((res) => {
-        if (active && res.success && res.data) setStats(res.data);
-      });
+    const load = async () => {
+      const snapRes = await adapter.getDashboardSnapshot();
+      if (!active) return;
+      if (snapRes.success && snapRes.data?.tracerStatistics) {
+        setStats(snapRes.data.tracerStatistics);
+        return;
+      }
+      const res = await adapter.getTracerStatistics();
+      if (active && res.success && res.data) setStats(res.data);
     };
-    load();
+    void load();
     const unsub = subscribeSwrUpdates((key) => {
       if (key.startsWith('tracerStats:') || key.startsWith('snapshot:')) {
-        load();
+        void load();
       }
     });
     return () => {
