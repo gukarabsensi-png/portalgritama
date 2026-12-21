@@ -32,7 +32,8 @@ import {
   hasAnnouncementManageAccess,
   isVideoMediaUrl,
   isYouTubeUrl,
-  MAX_IMAGE_FILE_BYTES,
+  OPTIMIZED_IMAGE_TARGET_BYTES,
+  OPTIMIZED_IMAGE_TARGET_MB,
   readFileAsDataUrl,
   resizeImageToDataUrl,
   sanitizeUrl,
@@ -40,8 +41,7 @@ import {
 } from '../../utils/security';
 import { subscribeSwrUpdates } from '../../utils/swrCache';
 
-const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_FILE_BYTES;
-const MAX_VIDEO_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_TARGET_BYTES = OPTIMIZED_IMAGE_TARGET_BYTES;
 const MAX_PDF_SIZE_BYTES = 6 * 1024 * 1024;
 const MAX_ARTICLE_PHOTOS = 10;
 
@@ -157,7 +157,6 @@ export function ArticlesManagerPage() {
   const [togglingFeaturedId, setTogglingFeaturedId] = useState<string | null>(null);
   const articlePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const articleExtraPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const articleVideoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState({
     judul: '',
@@ -288,11 +287,13 @@ export function ArticlesManagerPage() {
           continue;
         }
         try {
-          const shouldAutoCompress = file.size > MAX_IMAGE_SIZE_BYTES;
-          const dataUrl = await resizeImageToDataUrl(file, 1280, true, 1, true);
+          const shouldAutoCompress = file.size > MAX_IMAGE_TARGET_BYTES || file.type !== 'image/webp';
+          const dataUrl = await resizeImageToDataUrl(file, 1280, true, OPTIMIZED_IMAGE_TARGET_MB, false);
           if (dataUrl) {
             processedUrls.push(dataUrl);
-            if (shouldAutoCompress) compressedCount += 1;
+            if (shouldAutoCompress && estimateDataUrlBytes(dataUrl) < file.size) {
+              compressedCount += 1;
+            }
           }
         } catch {
           rejectedCount += 1;
@@ -336,7 +337,7 @@ export function ArticlesManagerPage() {
       if (rejectedCount > 0 || skippedLimit > 0 || compressedCount > 0) {
         const notes: string[] = [];
         if (compressedCount > 0) {
-          notes.push(`${compressedCount} foto melebihi 1 MB & otomatis dikompres.`);
+          notes.push(`${compressedCount} foto otomatis dikompres (WebP ≤ 280 KB).`);
         }
         if (rejectedCount > 0) {
           notes.push(`${rejectedCount} file dilewati (format tidak didukung / gagal kompres).`);
@@ -392,32 +393,6 @@ export function ArticlesManagerPage() {
     }));
   };
 
-  const handleArticleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputEl = e.currentTarget;
-    const file = inputEl.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('video/')) {
-      showToast('Format berkas tidak didukung. Pilih video (MP4/WEBM/OGG).', 'error');
-      inputEl.value = '';
-      return;
-    }
-    if (file.size > MAX_VIDEO_SIZE_BYTES) {
-      showToast('Ukuran file video maksimal 10 MB. Gunakan link URL YouTube agar kapasitas lebih ringan.', 'error');
-      inputEl.value = '';
-      return;
-    }
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setForm((prev) => ({ ...prev, gambarUtama: dataUrl }));
-      setMediaFileName(file.name);
-      setVideoUrlInput('');
-    } catch {
-      showToast('Gagal membaca berkas video.', 'error');
-    } finally {
-      inputEl.value = '';
-    }
-  };
-
   const handleVideoUrlChange = (raw: string) => {
     setVideoUrlInput(raw);
     setMediaFileName('');
@@ -426,7 +401,7 @@ export function ArticlesManagerPage() {
       setForm((prev) => ({ ...prev, gambarUtama: '' }));
       return;
     }
-    if (isYouTubeUrl(trimmed) || isVideoMediaUrl(trimmed)) {
+    if (isYouTubeUrl(trimmed)) {
       setForm((prev) => ({ ...prev, gambarUtama: sanitizeUrl(trimmed) }));
     } else {
       setForm((prev) => ({ ...prev, gambarUtama: '' }));
@@ -435,9 +410,9 @@ export function ArticlesManagerPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mediaKind === 'video' && videoUrlInput.trim() && !isVideoMediaUrl(videoUrlInput.trim())) {
+    if (mediaKind === 'video' && videoUrlInput.trim() && !isYouTubeUrl(videoUrlInput.trim())) {
       showToast(
-        'Link URL video tidak valid. Gunakan link YouTube (youtube.com / youtu.be) atau tautan video langsung (.mp4/.webm).',
+        'Gunakan link URL YouTube yang valid (contoh: https://www.youtube.com/watch?v=... atau https://youtu.be/...).',
         'error'
       );
       return;
@@ -866,7 +841,7 @@ export function ArticlesManagerPage() {
                         }`}
                       >
                         <Film className="w-3.5 h-3.5" />
-                        Upload Video
+                        Link Video YouTube
                       </button>
                     </div>
                   </div>
@@ -912,7 +887,7 @@ export function ArticlesManagerPage() {
                             )}
                           </div>
                           <span className="text-[11px] text-slate-500">
-                            {(form.gambarUtama && !isVideoMediaUrl(form.gambarUtama) ? 1 : 0) + form.gambarTambahan.length}/{MAX_ARTICLE_PHOTOS} foto · JPG/PNG/WEBP/GIF (maks. 1 MB/foto · kompres otomatis)
+                            {(form.gambarUtama && !isVideoMediaUrl(form.gambarUtama) ? 1 : 0) + form.gambarTambahan.length}/{MAX_ARTICLE_PHOTOS} foto · Kompres otomatis WebP ≤ 280 KB
                           </span>
                         </div>
 
@@ -988,67 +963,39 @@ export function ArticlesManagerPage() {
                         <div className="space-y-1.5">
                           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                             <Link2 className="w-3.5 h-3.5 text-red-600" />
-                            Link URL YouTube (Disarankan · Hemat Kapasitas)
+                            Link URL YouTube (Ringan &amp; Otomatis Diputar di Publik)
                           </label>
-                          <input
-                            key="article-video-url-input"
-                            type="url"
-                            value={videoUrlInput ?? ''}
-                            onChange={(e) => handleVideoUrlChange(e.target.value)}
-                            placeholder="https://www.youtube.com/watch?v=... atau https://youtu.be/..."
-                            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                          />
-                          <p className="text-[11px] text-slate-500">
-                            Cukup tempel tautan YouTube agar ukuran data tetap ringan dan otomatis dapat diputar di tampilan publik.
-                          </p>
-                          {(videoUrlInput ?? '').trim() && !isVideoMediaUrl((videoUrlInput ?? '').trim()) && (
-                            <p className="text-[11px] font-medium text-amber-600">
-                              Masukkan tautan YouTube yang valid (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...).
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                          <span className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-                          <span>ATAU UPLOAD FILE VIDEO LANGSUNG</span>
-                          <span className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => articleVideoInputRef.current?.click()}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            >
-                              <Upload className="w-3.5 h-3.5" />
-                              Upload File Video
-                            </button>
                             <input
-                              key="article-video-file-input"
-                              ref={articleVideoInputRef}
-                              type="file"
-                              accept="video/mp4,video/webm,video/ogg"
-                              onChange={handleArticleVideoUpload}
-                              className="sr-only"
+                              key="article-video-url-input"
+                              type="url"
+                              value={videoUrlInput ?? ''}
+                              onChange={(e) => handleVideoUrlChange(e.target.value)}
+                              placeholder="https://www.youtube.com/watch?v=... atau https://youtu.be/..."
+                              className="flex-1 min-w-[220px] px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                             />
-                            {form.gambarUtama && (
+                            {(form.gambarUtama || videoUrlInput) && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setForm({ ...form, gambarUtama: '' });
+                                  setForm((prev) => ({ ...prev, gambarUtama: '' }));
                                   setMediaFileName('');
                                   setVideoUrlInput('');
                                 }}
                                 className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                               >
-                                <Trash2 className="w-3.5 h-3.5" /> Hapus Video
+                                <Trash2 className="w-3.5 h-3.5" /> Hapus Link
                               </button>
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500">
-                            Format MP4/WEBM/OGG (maks. 10 MB)
-                          </span>
+                          <p className="text-[11px] text-slate-500">
+                            Cukup tempel tautan YouTube agar ukuran data tetap ringan dan otomatis dapat diputar di tampilan publik.
+                          </p>
+                          {(videoUrlInput ?? '').trim() && !isYouTubeUrl((videoUrlInput ?? '').trim()) && (
+                            <p className="text-[11px] font-medium text-amber-600">
+                              Masukkan tautan YouTube yang valid (youtube.com/watch?v=..., youtu.be/..., atau youtube.com/shorts/...).
+                            </p>
+                          )}
                         </div>
 
                         {form.gambarUtama ? (
@@ -1064,16 +1011,14 @@ export function ArticlesManagerPage() {
                               />
                             </div>
                             <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
-                              {mediaFileName
-                                ? `File terunggah: ${mediaFileName}`
-                                : extractYouTubeVideoId(form.gambarUtama)
-                                ? `Video YouTube terpasang (ID: ${extractYouTubeVideoId(form.gambarUtama)}).`
-                                : 'Media video terpasang.'}
+                              {extractYouTubeVideoId(form.gambarUtama)
+                                ? `Video YouTube siap diputar (ID: ${extractYouTubeVideoId(form.gambarUtama)}).`
+                                : 'Media video lama terpasang.'}
                             </p>
                           </div>
                         ) : (
                           <p className="text-xs text-slate-400">
-                            Belum ada video terpasang. Tempel link URL YouTube atau unggah file video dari perangkat Anda.
+                            Belum ada link YouTube terpasang. Tempel tautan video YouTube di kolom atas.
                           </p>
                         )}
 
@@ -1958,7 +1903,6 @@ export function GalleriesManagerPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState({
@@ -2029,43 +1973,18 @@ export function GalleriesManagerPage() {
       return;
     }
     try {
-      const wasLarge = file.size > MAX_IMAGE_SIZE_BYTES;
-      const dataUrl = await resizeImageToDataUrl(file, 1280, true, 1, true);
+      const wasLarge = file.size > MAX_IMAGE_TARGET_BYTES || file.type !== 'image/webp';
+      const dataUrl = await resizeImageToDataUrl(file, 1280, true, OPTIMIZED_IMAGE_TARGET_MB, false);
+      const outBytes = estimateDataUrlBytes(dataUrl);
       setForm((prev) => ({ ...prev, coverUrl: dataUrl }));
-      if (wasLarge) {
+      if (wasLarge && outBytes < file.size) {
         showToast(
-          `Foto melebihi 1 MB (${formatFileSize(file.size)}) dan otomatis dikompres menjadi ${formatFileSize(
-            estimateDataUrlBytes(dataUrl)
-          )}.`,
+          `Foto otomatis dikompres dari ${formatFileSize(file.size)} menjadi ${formatFileSize(outBytes)} (WebP).`,
           'info'
         );
       }
     } catch (err) {
       showToast((err as Error).message || 'Gagal membaca berkas gambar.', 'error');
-    } finally {
-      inputEl.value = '';
-    }
-  };
-
-  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputEl = e.currentTarget;
-    const file = inputEl.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('video/')) {
-      showToast('Pilih berkas video (MP4/WEBM/OGG).', 'error');
-      inputEl.value = '';
-      return;
-    }
-    if (file.size > MAX_VIDEO_SIZE_BYTES) {
-      showToast('Ukuran video maksimal 10 MB.', 'error');
-      inputEl.value = '';
-      return;
-    }
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setForm((prev) => ({ ...prev, videoUrl: dataUrl }));
-    } catch {
-      showToast('Gagal membaca berkas video.', 'error');
     } finally {
       inputEl.value = '';
     }
@@ -2107,8 +2026,15 @@ export function GalleriesManagerPage() {
       showToast('Silakan upload foto untuk item Galeri Foto.', 'error');
       return;
     }
-    if (form.tipe === 'Video' && !form.videoUrl && !form.coverUrl) {
-      showToast('Silakan upload video untuk item Galeri Video.', 'error');
+    if (form.tipe === 'Video' && !form.videoUrl.trim() && !form.coverUrl) {
+      showToast('Silakan tempel link URL YouTube untuk item Galeri Video.', 'error');
+      return;
+    }
+    if (form.tipe === 'Video' && form.videoUrl.trim() && !isYouTubeUrl(form.videoUrl.trim()) && form.videoUrl.trim() !== editingItem?.videoUrl) {
+      showToast(
+        'Masukkan tautan YouTube yang valid (youtube.com/watch?v=..., youtu.be/..., atau youtube.com/shorts/...).',
+        'error'
+      );
       return;
     }
     if (form.tipe === 'Majalah PDF' && !form.pdfUrl) {
@@ -2398,47 +2324,59 @@ export function GalleriesManagerPage() {
                 </div>
               </div>
 
-              {/* Upload Video (untuk tipe Video) */}
+              {/* Link URL YouTube (untuk tipe Video) */}
               {form.tipe === 'Video' && (
                 <div key="gallery-video-panel" className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-medium">Upload Video (MP4/WEBM, maks. 10 MB) *</label>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => videoInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67]"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        {form.videoUrl ? 'Ganti Video' : 'Pilih File Video'}
-                      </button>
+                  <div className="space-y-1.5">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <Link2 className="w-3.5 h-3.5 text-red-600" />
+                      Link URL YouTube (Ringan &amp; Otomatis Diputar di Publik) *
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
-                        key="gallery-video-file-input"
-                        ref={videoInputRef}
-                        type="file"
-                        accept="video/mp4,video/webm,video/ogg"
-                        onChange={handleVideoUpload}
-                        className="sr-only"
+                        key="gallery-video-url-input"
+                        type="url"
+                        value={form.videoUrl ?? ''}
+                        onChange={(e) => setForm({ ...form, videoUrl: e.target.value })}
+                        placeholder="https://www.youtube.com/watch?v=... atau https://youtu.be/..."
+                        className="flex-1 min-w-[220px] px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                       />
                       {form.videoUrl && (
                         <button
                           type="button"
                           onClick={() => setForm({ ...form, videoUrl: '' })}
-                          className="text-xs text-red-600 hover:underline"
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                         >
-                          Hapus
+                          <Trash2 className="w-3.5 h-3.5" /> Hapus
                         </button>
                       )}
                     </div>
+                    <p className="text-[11px] text-slate-500">
+                      Cukup tempel tautan YouTube agar ukuran data tetap ringan dan otomatis dapat diputar di halaman galeri publik.
+                    </p>
+                    {form.videoUrl.trim() && !isYouTubeUrl(form.videoUrl.trim()) && form.videoUrl.trim() !== editingItem?.videoUrl && (
+                      <p className="text-[11px] font-medium text-amber-600">
+                        Masukkan tautan YouTube yang valid (youtube.com/watch?v=..., youtu.be/..., atau youtube.com/shorts/...).
+                      </p>
+                    )}
                   </div>
-                  {form.videoUrl && (
-                    <div className="aspect-[16/9] max-h-48 rounded-lg overflow-hidden bg-black">
-                      <video
-                        src={sanitizeUrl(form.videoUrl)}
-                        controls
-                        playsInline
-                        className="w-full h-full object-contain"
-                      />
+                  {form.videoUrl && (isYouTubeUrl(form.videoUrl) || form.videoUrl === editingItem?.videoUrl) && (
+                    <div className="space-y-1.5">
+                      <div className="aspect-[16/9] max-h-48 rounded-lg overflow-hidden bg-black">
+                        <SafeMedia
+                          src={sanitizeUrl(form.videoUrl)}
+                          alt={form.judul || 'Pratinjau Video YouTube'}
+                          fallbackTitle={form.judul || 'Pratinjau Video YouTube'}
+                          controls
+                          autoPlay={false}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      {extractYouTubeVideoId(form.videoUrl) && (
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                          Video YouTube siap diputar (ID: {extractYouTubeVideoId(form.videoUrl)}).
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2516,8 +2454,8 @@ export function GalleriesManagerPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-medium">
                     {form.tipe === 'Foto'
-                      ? 'Upload Foto (JPG/PNG/WEBP/GIF, maks. 1 MB · kompres otomatis) *'
-                      : 'Upload Gambar Sampul / Thumbnail (Opsional · maks. 1 MB · kompres otomatis)'}
+                      ? 'Upload Foto (otomatis dikompres WebP ≤ 280 KB) *'
+                      : 'Upload Gambar Sampul / Thumbnail (Opsional · WebP ≤ 280 KB)'}
                   </label>
                   <div className="flex items-center gap-2">
                     <button
