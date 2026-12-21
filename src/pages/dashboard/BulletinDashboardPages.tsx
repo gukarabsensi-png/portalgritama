@@ -24,21 +24,26 @@ import { SafeMedia } from '../../components/common/SafeImage';
 import { usePortal } from '../../context/PortalContext';
 import { Announcement, Article, ArticleStatus, ArticleType, Category, Gallery } from '../../types/portal';
 import {
+  estimateDataUrlBytes,
   extractYouTubeVideoId,
+  formatFileSize,
   formatTanggalId,
   generateSlug,
   hasAnnouncementManageAccess,
   isVideoMediaUrl,
   isYouTubeUrl,
+  MAX_IMAGE_FILE_BYTES,
   readFileAsDataUrl,
   resizeImageToDataUrl,
   sanitizeUrl,
   stripHtml,
 } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
-const MAX_IMAGE_SIZE_BYTES = 3 * 1024 * 1024;
+const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_FILE_BYTES;
 const MAX_VIDEO_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_PDF_SIZE_BYTES = 6 * 1024 * 1024;
+const MAX_ARTICLE_PHOTOS = 10;
 
 export function BulletinOverviewPage() {
   const { adapter } = usePortal();
@@ -47,13 +52,36 @@ export function BulletinOverviewPage() {
   const [galleries, setGalleries] = useState<Gallery[]>([]);
 
   useEffect(() => {
-    Promise.all([adapter.getArticles(false), adapter.getAnnouncements(false), adapter.getGalleries(false)]).then(
-      ([aRes, annRes, gRes]) => {
-        if (aRes.success && aRes.data) setArticles(aRes.data);
-        if (annRes.success && annRes.data) setAnnouncements(annRes.data);
-        if (gRes.success && gRes.data) setGalleries(gRes.data);
+    let active = true;
+    const loadOverview = () => {
+      adapter.getDashboardSnapshot().then((snapRes) => {
+        if (!active || !snapRes.success || !snapRes.data) return;
+        const aList = (snapRes.data.articles || []).slice().sort((a, b) =>
+          String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''))
+        );
+        const annList = (snapRes.data.announcements || []).slice().sort((a, b) =>
+          String(b.createdAt || b.tanggalMulai || '').localeCompare(String(a.createdAt || a.tanggalMulai || ''))
+        );
+        setArticles(aList);
+        setAnnouncements(annList);
+        setGalleries(snapRes.data.galleries || []);
+      });
+    };
+    loadOverview();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('articles:') ||
+        key.startsWith('announcements:') ||
+        key.startsWith('galleries:')
+      ) {
+        loadOverview();
       }
-    );
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter]);
 
   const totalViews = articles.reduce((sum, a) => sum + a.views, 0);
@@ -124,8 +152,11 @@ export function ArticlesManagerPage() {
   const [mediaKind, setMediaKind] = useState<'photo' | 'video'>('photo');
   const [mediaFileName, setMediaFileName] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [savingArticle, setSavingArticle] = useState(false);
   const [togglingFeaturedId, setTogglingFeaturedId] = useState<string | null>(null);
   const articlePhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const articleExtraPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const articleVideoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState({
@@ -135,6 +166,7 @@ export function ArticlesManagerPage() {
     tipe: 'Berita' as ArticleType,
     categoryId: 'CAT-01',
     gambarUtama: '',
+    gambarTambahan: [] as string[],
     isiBerita: '<p>Tulis isi berita sekolah di sini...</p>',
     penulisNama: session?.user.nama || '',
     tanggalPublikasi: new Date().toISOString().slice(0, 10),
@@ -146,13 +178,24 @@ export function ArticlesManagerPage() {
   });
 
   const loadData = async () => {
-    const [aRes, cRes] = await Promise.all([adapter.getArticles(false), adapter.getCategories()]);
-    if (aRes.success && aRes.data) setArticles(aRes.data);
-    if (cRes.success && cRes.data) setCategories(cRes.data);
+    const snapRes = await adapter.getDashboardSnapshot();
+    if (snapRes.success && snapRes.data) {
+      const sortedArticles = (snapRes.data.articles || []).slice().sort((a, b) =>
+        String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''))
+      );
+      setArticles(sortedArticles);
+      setCategories(snapRes.data.categories || []);
+    }
   };
 
   useEffect(() => {
     loadData();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('snapshot:') || key.startsWith('articles:') || key === 'categories') {
+        loadData();
+      }
+    });
+    return unsub;
   }, [adapter]);
 
   const canApprove =
@@ -173,6 +216,7 @@ export function ArticlesManagerPage() {
       tipe: 'Berita',
       categoryId: categories[0]?.id || 'CAT-01',
       gambarUtama: '',
+      gambarTambahan: [],
       isiBerita: '',
       penulisNama: session?.user.nama || '',
       tanggalPublikasi: new Date().toISOString().slice(0, 10),
@@ -198,6 +242,7 @@ export function ArticlesManagerPage() {
       tipe: art.tipe || 'Berita',
       categoryId: art.categoryId || categories[0]?.id || 'CAT-01',
       gambarUtama: art.gambarUtama || '',
+      gambarTambahan: Array.isArray(art.gambarTambahan) ? art.gambarTambahan.filter(Boolean) : [],
       isiBerita: art.isiBerita || '',
       penulisNama: art.penulisNama || '',
       tanggalPublikasi: art.tanggalPublikasi || new Date().toISOString().slice(0, 10),
@@ -210,33 +255,141 @@ export function ArticlesManagerPage() {
     setModalOpen(true);
   };
 
-  const handleArticlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleArticlePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    extraOnly = false
+  ) => {
     const inputEl = e.currentTarget;
-    const file = inputEl.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('Format berkas tidak didukung. Pilih foto (JPG/PNG/WEBP/GIF).', 'error');
+    const files = Array.from(inputEl.files || []);
+    if (files.length === 0) return;
+
+    const currentPrimaryIsPhoto = Boolean(form.gambarUtama && !isVideoMediaUrl(form.gambarUtama));
+    const currentCount = (currentPrimaryIsPhoto && !extraOnly ? 1 : 0) + form.gambarTambahan.length;
+    const maxAllowed = extraOnly ? MAX_ARTICLE_PHOTOS - 1 : MAX_ARTICLE_PHOTOS;
+    const remainingSlots = Math.max(0, maxAllowed - currentCount);
+
+    if (remainingSlots <= 0) {
+      showToast(`Maksimal ${MAX_ARTICLE_PHOTOS} foto per berita.`, 'error');
       inputEl.value = '';
       return;
     }
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      showToast('Ukuran foto maksimal 3 MB.', 'error');
-      inputEl.value = '';
-      return;
-    }
+
+    const toProcess = files.slice(0, remainingSlots);
+    const skippedLimit = files.length - toProcess.length;
+
+    setUploadingPhotos(true);
     try {
-      const dataUrl =
-        file.type === 'image/gif'
-          ? await readFileAsDataUrl(file)
-          : await resizeImageToDataUrl(file, 1280, true, 3, true);
-      setForm((prev) => ({ ...prev, gambarUtama: dataUrl }));
-      setMediaFileName(file.name);
-      setVideoUrlInput('');
-    } catch {
-      showToast('Gagal membaca berkas foto.', 'error');
+      const processedUrls: string[] = [];
+      let rejectedCount = 0;
+      let compressedCount = 0;
+      for (const file of toProcess) {
+        if (!file.type.startsWith('image/')) {
+          rejectedCount += 1;
+          continue;
+        }
+        try {
+          const shouldAutoCompress = file.size > MAX_IMAGE_SIZE_BYTES;
+          const dataUrl = await resizeImageToDataUrl(file, 1280, true, 1, true);
+          if (dataUrl) {
+            processedUrls.push(dataUrl);
+            if (shouldAutoCompress) compressedCount += 1;
+          }
+        } catch {
+          rejectedCount += 1;
+        }
+      }
+
+      if (processedUrls.length === 0) {
+        showToast('Tidak ada foto valid yang dapat diunggah. Pastikan format JPG/PNG/WEBP/GIF.', 'error');
+        return;
+      }
+
+      setForm((prev) => {
+        if (extraOnly) {
+          return {
+            ...prev,
+            gambarTambahan: [...prev.gambarTambahan, ...processedUrls].slice(0, MAX_ARTICLE_PHOTOS - 1),
+          };
+        }
+        const hasPhotoPrimary = Boolean(prev.gambarUtama && !isVideoMediaUrl(prev.gambarUtama));
+        if (!hasPhotoPrimary) {
+          const [first, ...rest] = processedUrls;
+          return {
+            ...prev,
+            gambarUtama: first,
+            gambarTambahan: [...prev.gambarTambahan, ...rest].slice(0, MAX_ARTICLE_PHOTOS - 1),
+          };
+        }
+        return {
+          ...prev,
+          gambarTambahan: [...prev.gambarTambahan, ...processedUrls].slice(0, MAX_ARTICLE_PHOTOS - 1),
+        };
+      });
+      if (!extraOnly) {
+        setMediaFileName(
+          processedUrls.length === 1
+            ? toProcess[0]?.name || '1 foto'
+            : `${processedUrls.length} foto ditambahkan`
+        );
+        setVideoUrlInput('');
+      }
+      if (rejectedCount > 0 || skippedLimit > 0 || compressedCount > 0) {
+        const notes: string[] = [];
+        if (compressedCount > 0) {
+          notes.push(`${compressedCount} foto melebihi 1 MB & otomatis dikompres.`);
+        }
+        if (rejectedCount > 0) {
+          notes.push(`${rejectedCount} file dilewati (format tidak didukung / gagal kompres).`);
+        }
+        if (skippedLimit > 0) {
+          notes.push(`${skippedLimit} foto melebihi batas maksimal.`);
+        }
+        showToast(
+          `${processedUrls.length} foto berhasil ditambahkan. ${notes.join(' ')}`,
+          rejectedCount > 0 || skippedLimit > 0 ? 'info' : 'success'
+        );
+      } else {
+        showToast(`${processedUrls.length} foto berhasil ditambahkan.`, 'success');
+      }
     } finally {
+      setUploadingPhotos(false);
       inputEl.value = '';
     }
+  };
+
+  const handleSetPrimaryPhoto = (extraIndex: number) => {
+    setForm((prev) => {
+      const chosen = prev.gambarTambahan[extraIndex];
+      if (!chosen) return prev;
+      const nextExtras = prev.gambarTambahan.filter((_, idx) => idx !== extraIndex);
+      if (prev.gambarUtama && !isVideoMediaUrl(prev.gambarUtama)) {
+        nextExtras.splice(extraIndex, 0, prev.gambarUtama);
+      }
+      return {
+        ...prev,
+        gambarUtama: chosen,
+        gambarTambahan: nextExtras,
+      };
+    });
+    showToast('Foto utama berita diperbarui.', 'info');
+  };
+
+  const handleRemovePrimaryPhoto = () => {
+    setForm((prev) => {
+      if (prev.gambarTambahan.length > 0 && !isVideoMediaUrl(prev.gambarUtama)) {
+        const [promoted, ...rest] = prev.gambarTambahan;
+        return { ...prev, gambarUtama: promoted, gambarTambahan: rest };
+      }
+      return { ...prev, gambarUtama: '' };
+    });
+    setMediaFileName('');
+  };
+
+  const handleRemoveExtraPhoto = (extraIndex: number) => {
+    setForm((prev) => ({
+      ...prev,
+      gambarTambahan: prev.gambarTambahan.filter((_, idx) => idx !== extraIndex),
+    }));
   };
 
   const handleArticleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -302,16 +455,21 @@ export function ArticlesManagerPage() {
       tagIds: [],
       penulisId: session?.user.id || 'USR-001',
     };
-    const res = editingId
-      ? await adapter.updateArticle(editingId, payload)
-      : await adapter.createArticle(payload);
+    setSavingArticle(true);
+    try {
+      const res = editingId
+        ? await adapter.updateArticle(editingId, payload)
+        : await adapter.createArticle(payload);
 
-    if (res.success) {
-      showToast(res.message || 'Berita berhasil disimpan.', 'success');
-      setModalOpen(false);
-      await loadData();
-    } else {
-      showToast(res.error || 'Gagal menyimpan berita.', 'error');
+      if (res.success) {
+        showToast(res.message || 'Berita berhasil disimpan.', 'success');
+        setModalOpen(false);
+        await loadData();
+      } else {
+        showToast(res.error || 'Gagal menyimpan berita.', 'error');
+      }
+    } finally {
+      setSavingArticle(false);
     }
   };
 
@@ -480,10 +638,16 @@ export function ArticlesManagerPage() {
                     )}
                     <p className="font-semibold text-slate-900 dark:text-white line-clamp-1">{art.judul}</p>
                   </div>
-                  <p className="text-xs text-slate-500">
-                    {art.tipe}
+                  <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
+                    <span>{art.tipe}</span>
+                    {Array.isArray(art.gambarTambahan) && art.gambarTambahan.length > 0 && (
+                      <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                        · <ImageIcon className="w-3 h-3" />{' '}
+                        {(art.gambarUtama && !isVideoMediaUrl(art.gambarUtama) ? 1 : 0) + art.gambarTambahan.length} foto
+                      </span>
+                    )}
                     {art.featured && (
-                      <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                      <span className="font-semibold text-amber-700 dark:text-amber-400">
                         · ★ Featured
                       </span>
                     )}
@@ -665,10 +829,17 @@ export function ArticlesManagerPage() {
                         onClick={() => {
                           setMediaKind('photo');
                           setVideoUrlInput('');
-                          if (isVideoMediaUrl(form.gambarUtama)) {
-                            setForm((prev) => ({ ...prev, gambarUtama: '' }));
-                            setMediaFileName('');
-                          }
+                          setForm((prev) => {
+                            if (isVideoMediaUrl(prev.gambarUtama) || !prev.gambarUtama) {
+                              if (prev.gambarTambahan.length > 0) {
+                                const [first, ...rest] = prev.gambarTambahan;
+                                return { ...prev, gambarUtama: first, gambarTambahan: rest };
+                              }
+                              return { ...prev, gambarUtama: '' };
+                            }
+                            return prev;
+                          });
+                          setMediaFileName('');
                         }}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                           mediaKind === 'photo'
@@ -702,40 +873,115 @@ export function ArticlesManagerPage() {
 
                   <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-3">
                     {mediaKind === 'photo' ? (
-                      <div key="article-media-photo-panel" className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => articlePhotoInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67]"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            {form.gambarUtama ? 'Ganti Foto' : 'Pilih & Upload Foto'}
-                          </button>
-                          <input
-                            key="article-photo-file-input"
-                            ref={articlePhotoInputRef}
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/gif"
-                            onChange={handleArticlePhotoUpload}
-                            className="sr-only"
-                          />
-                          {form.gambarUtama && (
+                      <div key="article-media-photo-panel" className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => {
-                                setForm({ ...form, gambarUtama: '' });
-                                setMediaFileName('');
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                              disabled={uploadingPhotos}
+                              onClick={() => articlePhotoInputRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67] disabled:opacity-60"
                             >
-                              <Trash2 className="w-3.5 h-3.5" /> Hapus Foto
+                              <Upload className="w-3.5 h-3.5" />
+                              {uploadingPhotos
+                                ? 'Memproses foto...'
+                                : form.gambarUtama && !isVideoMediaUrl(form.gambarUtama)
+                                ? 'Tambah Foto Lainnya'
+                                : 'Pilih & Upload Foto (Bisa Banyak)'}
                             </button>
-                          )}
+                            <input
+                              key="article-photo-file-input"
+                              ref={articlePhotoInputRef}
+                              type="file"
+                              multiple
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              onChange={(e) => handleArticlePhotoUpload(e, false)}
+                              className="sr-only"
+                            />
+                            {(form.gambarUtama || form.gambarTambahan.length > 0) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setForm((prev) => ({ ...prev, gambarUtama: '', gambarTambahan: [] }));
+                                  setMediaFileName('');
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Hapus Semua Foto
+                              </button>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-500">
+                            {(form.gambarUtama && !isVideoMediaUrl(form.gambarUtama) ? 1 : 0) + form.gambarTambahan.length}/{MAX_ARTICLE_PHOTOS} foto · JPG/PNG/WEBP/GIF (maks. 1 MB/foto · kompres otomatis)
+                          </span>
                         </div>
-                        <span className="text-[11px] text-slate-500">
-                          Format JPG/PNG/WEBP/GIF (maks. 3 MB)
-                        </span>
+
+                        {form.gambarUtama && !isVideoMediaUrl(form.gambarUtama) ? (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                            <div className="relative group rounded-lg overflow-hidden border-2 border-[#0F294A] bg-white dark:bg-slate-900">
+                              <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                                <SafeMedia
+                                  src={form.gambarUtama}
+                                  alt={form.judul || 'Foto Utama Berita'}
+                                  fallbackTitle="Foto Utama"
+                                  autoPlay={false}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="px-2 py-1.5 flex items-center justify-between gap-1 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+                                <span className="text-[10px] font-semibold text-[#0F294A] dark:text-blue-300 inline-flex items-center gap-1">
+                                  <Star className="w-3 h-3 fill-current" /> Utama
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={handleRemovePrimaryPhoto}
+                                  aria-label="Hapus foto utama"
+                                  className="text-[10px] font-semibold text-red-600 hover:underline"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </div>
+
+                            {form.gambarTambahan.map((extraUrl, idx) => (
+                              <div
+                                key={`extra-photo-${idx}`}
+                                className="relative group rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                              >
+                                <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                                  <SafeMedia
+                                    src={extraUrl}
+                                    alt={`Foto tambahan ${idx + 1}`}
+                                    fallbackTitle={`Foto ${idx + 2}`}
+                                    autoPlay={false}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <div className="px-2 py-1.5 flex items-center justify-between gap-1 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetPrimaryPhoto(idx)}
+                                    className="text-[10px] font-semibold text-[#2563EB] hover:underline"
+                                  >
+                                    Jadikan Utama
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveExtraPhoto(idx)}
+                                    aria-label={`Hapus foto tambahan ${idx + 1}`}
+                                    className="text-[10px] font-semibold text-red-600 hover:underline"
+                                  >
+                                    Hapus
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-400">
+                            Belum ada foto yang diunggah. Anda bisa memilih satu atau beberapa foto sekaligus dari perangkat.
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <div key="article-media-video-panel" className="space-y-3">
@@ -804,37 +1050,88 @@ export function ArticlesManagerPage() {
                             Format MP4/WEBM/OGG (maks. 10 MB)
                           </span>
                         </div>
-                      </div>
-                    )}
 
-                    {form.gambarUtama ? (
-                      <div className="space-y-1.5">
-                        <div className="aspect-[16/9] max-h-56 w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900">
-                          <SafeMedia
-                            src={form.gambarUtama}
-                            alt={form.judul || 'Pratinjau Media Berita'}
-                            fallbackTitle={form.judul || 'Pratinjau Media Berita'}
-                            controls={isVideoMediaUrl(form.gambarUtama)}
-                            autoPlay={false}
-                            className="w-full h-full object-cover"
-                          />
+                        {form.gambarUtama ? (
+                          <div className="space-y-1.5">
+                            <div className="aspect-[16/9] max-h-56 w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900">
+                              <SafeMedia
+                                src={form.gambarUtama}
+                                alt={form.judul || 'Pratinjau Media Berita'}
+                                fallbackTitle={form.judul || 'Pratinjau Media Berita'}
+                                controls={isVideoMediaUrl(form.gambarUtama)}
+                                autoPlay={false}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                              {mediaFileName
+                                ? `File terunggah: ${mediaFileName}`
+                                : extractYouTubeVideoId(form.gambarUtama)
+                                ? `Video YouTube terpasang (ID: ${extractYouTubeVideoId(form.gambarUtama)}).`
+                                : 'Media video terpasang.'}
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-400">
+                            Belum ada video terpasang. Tempel link URL YouTube atau unggah file video dari perangkat Anda.
+                          </p>
+                        )}
+
+                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              Foto Dokumentasi Tambahan (Opsional · {form.gambarTambahan.length}/{MAX_ARTICLE_PHOTOS - 1})
+                            </span>
+                            <button
+                              type="button"
+                              disabled={uploadingPhotos}
+                              onClick={() => articleExtraPhotoInputRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              {uploadingPhotos ? 'Memproses...' : 'Tambah Foto'}
+                            </button>
+                            <input
+                              key="article-extra-photo-input"
+                              ref={articleExtraPhotoInputRef}
+                              type="file"
+                              multiple
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              onChange={(e) => handleArticlePhotoUpload(e, true)}
+                              className="sr-only"
+                            />
+                          </div>
+                          {form.gambarTambahan.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                              {form.gambarTambahan.map((extraUrl, idx) => (
+                                <div
+                                  key={`video-extra-photo-${idx}`}
+                                  className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                >
+                                  <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                                    <SafeMedia
+                                      src={extraUrl}
+                                      alt={`Foto dokumentasi ${idx + 1}`}
+                                      fallbackTitle={`Foto ${idx + 1}`}
+                                      autoPlay={false}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="px-2 py-1 flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveExtraPhoto(idx)}
+                                      className="text-[10px] font-semibold text-red-600 hover:underline"
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
-                          {mediaFileName
-                            ? `File terunggah: ${mediaFileName}`
-                            : extractYouTubeVideoId(form.gambarUtama)
-                            ? `Video YouTube terpasang (ID: ${extractYouTubeVideoId(form.gambarUtama)}).`
-                            : isVideoMediaUrl(form.gambarUtama)
-                            ? 'Media video terpasang.'
-                            : 'Media foto terpasang.'}
-                        </p>
                       </div>
-                    ) : (
-                      <p className="text-xs text-slate-400">
-                        {mediaKind === 'photo'
-                          ? 'Belum ada foto yang diunggah. Klik tombol di atas untuk memilih foto dari perangkat Anda.'
-                          : 'Belum ada video terpasang. Tempel link URL YouTube atau unggah file video dari perangkat Anda.'}
-                      </p>
                     )}
                   </div>
                 </div>
@@ -916,9 +1213,10 @@ export function ArticlesManagerPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67]"
+                  disabled={savingArticle || uploadingPhotos}
+                  className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#0F294A] text-white hover:bg-[#173a67] disabled:opacity-60"
                 >
-                  Simpan Berita
+                  {savingArticle ? 'Menyimpan...' : 'Simpan Berita'}
                 </button>
               </div>
             </form>
@@ -1726,20 +2024,24 @@ export function GalleriesManagerPage() {
     const file = inputEl.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      showToast('Pilih berkas gambar (JPG/PNG/WEBP).', 'error');
-      inputEl.value = '';
-      return;
-    }
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      showToast('Ukuran foto/sampul maksimal 3 MB.', 'error');
+      showToast('Pilih berkas gambar (JPG/PNG/WEBP/GIF).', 'error');
       inputEl.value = '';
       return;
     }
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const wasLarge = file.size > MAX_IMAGE_SIZE_BYTES;
+      const dataUrl = await resizeImageToDataUrl(file, 1280, true, 1, true);
       setForm((prev) => ({ ...prev, coverUrl: dataUrl }));
-    } catch {
-      showToast('Gagal membaca berkas gambar.', 'error');
+      if (wasLarge) {
+        showToast(
+          `Foto melebihi 1 MB (${formatFileSize(file.size)}) dan otomatis dikompres menjadi ${formatFileSize(
+            estimateDataUrlBytes(dataUrl)
+          )}.`,
+          'info'
+        );
+      }
+    } catch (err) {
+      showToast((err as Error).message || 'Gagal membaca berkas gambar.', 'error');
     } finally {
       inputEl.value = '';
     }
@@ -2214,8 +2516,8 @@ export function GalleriesManagerPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-medium">
                     {form.tipe === 'Foto'
-                      ? 'Upload Foto (JPG/PNG/WEBP, maks. 3 MB) *'
-                      : 'Upload Gambar Sampul / Thumbnail (Opsional)'}
+                      ? 'Upload Foto (JPG/PNG/WEBP/GIF, maks. 1 MB · kompres otomatis) *'
+                      : 'Upload Gambar Sampul / Thumbnail (Opsional · maks. 1 MB · kompres otomatis)'}
                   </label>
                   <div className="flex items-center gap-2">
                     <button
