@@ -31,8 +31,12 @@ import { usePortal } from '../../context/PortalContext';
 import { ActivityLog, PortalDatabase, SchoolSettings, SocialMediaSettings, SocialPlatformKey, User, UserRoleCode } from '../../types/portal';
 import { downloadJsonFile } from '../../utils/exportUtils';
 import {
+  estimateDataUrlBytes,
+  formatFileSize,
   formatTanggalId,
+  MAX_IMAGE_FILE_BYTES,
   normalizeSocialMediaSettings,
+  resizeImageToDataUrl,
   ROLE_LABELS,
   SOCIAL_PLATFORM_META,
   validateSocialUrl,
@@ -935,51 +939,11 @@ const DEFAULT_JURUSAN_LIST = [
   'Bisnis Daring dan Pemasaran',
 ];
 
-function readAndResizeImageFile(
+const readAndResizeImageFile = (
   file: File,
   maxWidth: number,
   preserveAlpha: boolean
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
-    if (!allowedTypes.includes(file.type)) {
-      reject(new Error('Format gambar harus PNG, JPG, WEBP, atau GIF.'));
-      return;
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      reject(new Error('Ukuran file maksimal 4 MB.'));
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      const img = new Image();
-      img.onerror = () => reject(new Error('Berkas gambar tidak valid.'));
-      img.onload = () => {
-        if (img.width <= maxWidth && file.size <= 350 * 1024) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const outType = preserveAlpha && file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        resolve(canvas.toDataURL(outType, 0.86));
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
-}
+): Promise<string> => resizeImageToDataUrl(file, maxWidth, preserveAlpha, 1, false);
 
 const asText = (val: unknown, fallback = ''): string => {
   if (val === null || val === undefined) return fallback;
@@ -1125,6 +1089,7 @@ export function SchoolSettingsPage() {
     if (!file) return;
     setUploadingField(target);
     try {
+      const wasLarge = file.size > MAX_IMAGE_FILE_BYTES;
       const optimized = await readAndResizeImageFile(
         file,
         target === 'logo' ? 420 : 1440,
@@ -1134,10 +1099,15 @@ export function SchoolSettingsPage() {
         ...prev,
         ...(target === 'logo' ? { logoUrl: optimized } : { bannerUrl: optimized }),
       }));
+      const compressNote = wasLarge
+        ? ` Dikompres otomatis dari ${formatFileSize(file.size)} menjadi ${formatFileSize(
+            estimateDataUrlBytes(optimized)
+          )}.`
+        : '';
       showToast(
-        target === 'logo'
+        (target === 'logo'
           ? 'Logo sekolah berhasil dimuat. Klik "Simpan Identitas Sekolah" untuk menerapkan.'
-          : 'Banner sekolah berhasil dimuat. Klik "Simpan Identitas Sekolah" untuk menerapkan.',
+          : 'Banner sekolah berhasil dimuat. Klik "Simpan Identitas Sekolah" untuk menerapkan.') + compressNote,
         'info'
       );
     } catch (err) {
@@ -1276,7 +1246,7 @@ export function SchoolSettingsPage() {
               onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
               className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
-            <p className="text-[11px] text-slate-400">Format PNG/JPG/WEBP (disarankan rasio 1:1).</p>
+            <p className="text-[11px] text-slate-400">Format PNG/JPG/WEBP (disarankan rasio 1:1 · maks. 1 MB, kompres otomatis).</p>
           </div>
 
           <div className="space-y-3">
