@@ -32,6 +32,7 @@ import { APP_CONFIG } from '../../config/appConfig';
 import { usePortal } from '../../context/PortalContext';
 import { AppNotification } from '../../types/portal';
 import { DashboardSectionKey, hasSectionAccess, ROLE_LABELS, sanitizeUrl } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 import { SchoolLogoMark } from '../common/SchoolLogoMark';
 
 interface SidebarItem {
@@ -76,15 +77,24 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    adapter.getNotifications().then((res) => {
-      if (active && res.success && res.data) {
-        setNotifications(res.data);
+    const loadNotif = () => {
+      adapter.getNotifications().then((res) => {
+        if (active && res.success && res.data) {
+          setNotifications(res.data);
+        }
+      });
+    };
+    loadNotif();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('notifications:') || key.startsWith('snapshot:')) {
+        loadNotif();
       }
     });
     return () => {
       active = false;
+      unsub();
     };
-  }, [adapter, location.pathname]);
+  }, [adapter, session?.user.id]);
 
   const role = session?.user.role;
   const visibleItems = SIDEBAR_ITEMS.filter((item) => hasSectionAccess(role, item.key));
