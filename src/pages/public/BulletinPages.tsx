@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileText,
+  Images,
   Megaphone,
   MessageSquare,
   PlayCircle,
@@ -57,18 +58,31 @@ export function ArticleListPage({
   }, [searchParams]);
 
   useEffect(() => {
+    let active = true;
     const loadArticles = () => {
-      Promise.all([adapter.getArticles(true), adapter.getCategories()]).then(([aRes, cRes]) => {
-        if (aRes.success && aRes.data) setArticles(aRes.data);
-        if (cRes.success && cRes.data) setCategories(cRes.data);
+      adapter.getDashboardSnapshot().then((snapRes) => {
+        if (!active || !snapRes.success || !snapRes.data) return;
+        const pubArticles = (snapRes.data.articles || [])
+          .filter((a) => a.status === 'Published')
+          .sort((a, b) =>
+            String(b.tanggalPublikasi || b.createdAt || '').localeCompare(
+              String(a.tanggalPublikasi || a.createdAt || '')
+            )
+          );
+        setArticles(pubArticles);
+        setCategories(snapRes.data.categories || []);
       });
     };
     loadArticles();
-    return subscribeSwrUpdates((key) => {
+    const unsub = subscribeSwrUpdates((key) => {
       if (key.startsWith('articles:') || key === 'categories' || key.startsWith('snapshot:')) {
         loadArticles();
       }
     });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter]);
 
   const filtered = articles.filter((a) => {
@@ -196,13 +210,19 @@ export function ArticleListPage({
               key={art.id}
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col"
             >
-              <Link to={`/berita/${art.slug}`} className="aspect-[4/3] overflow-hidden block">
+              <Link to={`/berita/${art.slug}`} className="relative aspect-[4/3] overflow-hidden block">
                 <SafeMedia
-                  src={art.gambarUtama}
+                  src={art.gambarUtama || art.gambarTambahan?.[0] || ''}
                   alt={art.judul}
                   fallbackTitle={art.judul}
                   className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
                 />
+                {Array.isArray(art.gambarTambahan) && art.gambarTambahan.length > 0 && (
+                  <span className="inline-flex items-center gap-1 absolute bottom-2 right-2 px-2 py-1 rounded-md bg-slate-950/75 text-white text-[11px] font-medium backdrop-blur-xs">
+                    <Images className="w-3.5 h-3.5" />
+                    {(art.gambarUtama && !isVideoMediaUrl(art.gambarUtama) ? 1 : 0) + art.gambarTambahan.length} foto
+                  </span>
+                )}
               </Link>
               <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
                 <div className="space-y-2">
@@ -270,8 +290,12 @@ export function ArticleDetailPage() {
   const { slug } = useParams();
   const { adapter, session, schoolSettings, showToast } = usePortal();
   const [article, setArticle] = useState<Article | null>(null);
+  const [prevArticle, setPrevArticle] = useState<Article | null>(null);
+  const [nextArticle, setNextArticle] = useState<Article | null>(null);
+  const [relatedArticles, setRelatedArticles] = useState<Article[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [commentText, setCommentText] = useState('');
   const [guestName, setGuestName] = useState('');
   const [notFound, setNotFound] = useState(false);
@@ -280,18 +304,44 @@ export function ArticleDetailPage() {
     const snapRes = await adapter.getDashboardSnapshot();
     if (snapRes.success && snapRes.data) {
       setCategories(snapRes.data.categories || []);
-      const found = snapRes.data.articles.find((a) => a.slug === slug && a.status === 'Published');
-      if (!found) {
+      const publishedSorted = (snapRes.data.articles || [])
+        .filter((a) => a.status === 'Published')
+        .sort((a, b) =>
+          String(b.tanggalPublikasi || b.createdAt || '').localeCompare(
+            String(a.tanggalPublikasi || a.createdAt || '')
+          )
+        );
+      const foundIdx = publishedSorted.findIndex((a) => a.slug === slug);
+      if (foundIdx === -1) {
         setNotFound(true);
+        setPrevArticle(null);
+        setNextArticle(null);
+        setRelatedArticles([]);
         return;
       }
+      const found = publishedSorted[foundIdx];
       setNotFound(false);
       setArticle(found);
+      setNextArticle(foundIdx > 0 ? publishedSorted[foundIdx - 1] : null);
+      setPrevArticle(foundIdx < publishedSorted.length - 1 ? publishedSorted[foundIdx + 1] : null);
+
+      const others = publishedSorted.filter((a) => a.id !== found.id);
+      const sameGroup = others.filter(
+        (a) => a.categoryId === found.categoryId || a.tipe === found.tipe
+      );
+      const remaining = others.filter(
+        (a) => a.categoryId !== found.categoryId && a.tipe !== found.tipe
+      );
+      setRelatedArticles([...sameGroup, ...remaining].slice(0, 4));
       setComments(snapRes.data.comments.filter((c) => c.articleId === found.id && c.status === 'Approved'));
     }
   };
 
   useEffect(() => {
+    setLightboxIndex(null);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     loadData();
     return subscribeSwrUpdates((key) => {
       if (key.startsWith('snapshot:')) {
@@ -319,7 +369,7 @@ export function ArticleDetailPage() {
   const shareImageUrl =
     typeof window !== 'undefined' && article
       ? resolveArticleShareImageUrl(
-          article.gambarUtama,
+          article.gambarUtama || article.gambarTambahan?.[0] || '',
           schoolSettings.logoUrl,
           isProdShareHost
             ? `${window.location.origin}/api/share?type=berita&slug=${encodeURIComponent(article.slug)}&img=1`
@@ -331,7 +381,7 @@ export function ArticleDetailPage() {
   const previewShareImageUrl =
     typeof window !== 'undefined' && article
       ? resolveArticleShareImageUrl(
-          article.gambarUtama || extractFirstImageFromHtml(article.isiBerita),
+          article.gambarUtama || article.gambarTambahan?.[0] || extractFirstImageFromHtml(article.isiBerita),
           schoolSettings.logoUrl,
           undefined,
           article.isiBerita
@@ -372,6 +422,35 @@ export function ArticleDetailPage() {
       applyDefaultSchoolMeta(schoolSettings);
     };
   }, [article, schoolSettings, shareUrl, shareImageUrl]);
+
+  const articleHeroIsVideo = Boolean(article?.gambarUtama && isVideoMediaUrl(article.gambarUtama));
+  const articlePhotos = article
+    ? Array.from(
+        new Set(
+          [
+            !articleHeroIsVideo ? article.gambarUtama : '',
+            ...(Array.isArray(article.gambarTambahan) ? article.gambarTambahan : []),
+          ].filter(Boolean)
+        )
+      )
+    : [];
+
+  useEffect(() => {
+    if (lightboxIndex === null || articlePhotos.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxIndex(null);
+      } else if (e.key === 'ArrowRight') {
+        setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % articlePhotos.length));
+      } else if (e.key === 'ArrowLeft') {
+        setLightboxIndex((prev) =>
+          prev === null ? null : (prev - 1 + articlePhotos.length) % articlePhotos.length
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, articlePhotos.length]);
 
   const handleComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -446,16 +525,58 @@ export function ArticleDetailPage() {
         </div>
       </header>
 
-      <div className="aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800">
-        <SafeMedia
-          src={article.gambarUtama}
-          alt={article.judul}
-          fallbackTitle={article.judul}
-          controls
-          autoPlay
-          muted
-          className="w-full h-full object-cover"
-        />
+      <div className="space-y-3">
+        <div
+          className={`aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 ${
+            !articleHeroIsVideo && articlePhotos.length > 0 ? 'cursor-zoom-in' : ''
+          }`}
+          onClick={() => {
+            if (!articleHeroIsVideo && articlePhotos.length > 0) {
+              setLightboxIndex(0);
+            }
+          }}
+        >
+          <SafeMedia
+            src={article.gambarUtama || articlePhotos[0] || ''}
+            alt={article.judul}
+            fallbackTitle={article.judul}
+            controls
+            autoPlay
+            muted
+            className="w-full h-full object-cover"
+          />
+        </div>
+
+        {(articleHeroIsVideo ? articlePhotos.length > 0 : articlePhotos.length > 1) && (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+              <Images className="w-3.5 h-3.5" />
+              Galeri Foto Berita ({articlePhotos.length} foto) — klik foto untuk memperbesar
+            </p>
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+              {articlePhotos.map((photoUrl, idx) => (
+                <button
+                  key={`article-gallery-thumb-${idx}`}
+                  type="button"
+                  onClick={() => setLightboxIndex(idx)}
+                  className="group relative aspect-[16/10] rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 hover:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                >
+                  <SafeImage
+                    src={photoUrl}
+                    alt={`${article.judul} - Foto ${idx + 1}`}
+                    fallbackTitle={`Foto ${idx + 1}`}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                  />
+                  {idx === 0 && !articleHeroIsVideo && (
+                    <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-950/70 text-white text-[10px] font-medium">
+                      Utama
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div
@@ -524,6 +645,157 @@ export function ArticleDetailPage() {
           ))}
         </div>
       </section>
+
+      {/* Berita Sebelumnya / Selanjutnya & Referensi Berita Lainnya */}
+      {(prevArticle || nextArticle || relatedArticles.length > 0) && (
+        <section className="pt-8 border-t border-slate-200 dark:border-slate-800 space-y-8">
+          {(prevArticle || nextArticle) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {prevArticle ? (
+                <Link
+                  to={`/berita/${prevArticle.slug}`}
+                  className="group p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#2563EB] transition-colors space-y-1.5"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1">
+                    <ChevronLeft className="w-3.5 h-3.5" /> Berita Sebelumnya
+                  </p>
+                  <p className="font-display font-semibold text-sm text-slate-900 dark:text-white group-hover:text-[#2563EB] line-clamp-2">
+                    {prevArticle.judul}
+                  </p>
+                  <p className="text-xs text-slate-500">{formatTanggalId(prevArticle.tanggalPublikasi)}</p>
+                </Link>
+              ) : (
+                <div className="hidden sm:block" />
+              )}
+
+              {nextArticle && (
+                <Link
+                  to={`/berita/${nextArticle.slug}`}
+                  className="group p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#2563EB] transition-colors space-y-1.5 sm:text-right"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#2563EB] inline-flex items-center gap-1 sm:justify-end">
+                    Berita Selanjutnya <ChevronRight className="w-3.5 h-3.5" />
+                  </p>
+                  <p className="font-display font-semibold text-sm text-slate-900 dark:text-white group-hover:text-[#2563EB] line-clamp-2">
+                    {nextArticle.judul}
+                  </p>
+                  <p className="text-xs text-slate-500">{formatTanggalId(nextArticle.tanggalPublikasi)}</p>
+                </Link>
+              )}
+            </div>
+          )}
+
+          {relatedArticles.length > 0 && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
+                  Berita Lainnya
+                </h2>
+                <Link
+                  to="/berita"
+                  className="text-xs font-semibold text-[#2563EB] hover:underline"
+                >
+                  Lihat Semua Berita →
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {relatedArticles.map((item) => (
+                  <Link
+                    key={item.id}
+                    to={`/berita/${item.slug}`}
+                    className="group bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col hover:border-[#2563EB] transition-colors"
+                  >
+                    <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
+                      <SafeMedia
+                        src={item.gambarUtama || item.gambarTambahan?.[0] || ''}
+                        alt={item.judul}
+                        fallbackTitle={item.judul}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </div>
+                    <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between">
+                      <div className="space-y-1">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {categories.find((c) => c.id === item.categoryId)?.nama || item.tipe} ·{' '}
+                          {formatTanggalId(item.tanggalPublikasi)}
+                        </p>
+                        <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white group-hover:text-[#2563EB] line-clamp-2 leading-snug">
+                          {item.judul}
+                        </h3>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Lightbox Preview Multi-Foto */}
+      {lightboxIndex !== null && articlePhotos[lightboxIndex] && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxIndex(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau foto berita"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxIndex(null)}
+            aria-label="Tutup pratinjau"
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white"
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          {articlePhotos.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((prev) =>
+                    prev === null ? 0 : (prev - 1 + articlePhotos.length) % articlePhotos.length
+                  );
+                }}
+                aria-label="Foto sebelumnya"
+                className="absolute left-3 sm:left-6 p-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((prev) =>
+                    prev === null ? 0 : (prev + 1) % articlePhotos.length
+                  );
+                }}
+                aria-label="Foto berikutnya"
+                className="absolute right-3 sm:right-6 p-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            </>
+          )}
+
+          <div
+            className="max-w-5xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={sanitizeUrl(articlePhotos[lightboxIndex])}
+              alt={`${article.judul} - Foto ${lightboxIndex + 1}`}
+              className="max-h-[82vh] w-auto max-w-full rounded-lg object-contain bg-black"
+            />
+            <p className="text-xs text-slate-200 font-medium">
+              Foto {lightboxIndex + 1} dari {articlePhotos.length} — {article.judul}
+            </p>
+          </div>
+        </div>
+      )}
     </article>
   );
 }
@@ -535,9 +807,30 @@ export function AnnouncementsPage() {
   const [previewPdf, setPreviewPdf] = useState<{ title: string; url: string; fileName: string } | null>(null);
 
   useEffect(() => {
-    adapter.getAnnouncements(true).then((res) => {
-      if (res.success && res.data) setList(res.data);
+    let active = true;
+    const load = () => {
+      adapter.getDashboardSnapshot().then((snapRes) => {
+        if (!active || !snapRes.success || !snapRes.data) return;
+        const pub = (snapRes.data.announcements || [])
+          .filter((a) => a.status === 'Published')
+          .sort((a, b) =>
+            String(b.createdAt || b.tanggalMulai || '').localeCompare(
+              String(a.createdAt || a.tanggalMulai || '')
+            )
+          );
+        setList(pub);
+      });
+    };
+    load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('announcements:') || key.startsWith('snapshot:')) {
+        load();
+      }
     });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter]);
 
   const filtered = filter === 'ALL' ? list : list.filter((a) => a.prioritas === filter);
@@ -686,9 +979,23 @@ export function GalleryPage() {
   const [activeItem, setActiveItem] = useState<Gallery | null>(null);
 
   useEffect(() => {
-    adapter.getGalleries(true).then((res) => {
-      if (res.success && res.data) setGalleries(res.data);
+    let active = true;
+    const load = () => {
+      adapter.getDashboardSnapshot().then((snapRes) => {
+        if (!active || !snapRes.success || !snapRes.data) return;
+        setGalleries((snapRes.data.galleries || []).filter((g) => g.status === 'Published'));
+      });
+    };
+    load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (key.startsWith('galleries:') || key.startsWith('snapshot:')) {
+        load();
+      }
     });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [adapter]);
 
   const filtered = tab === 'ALL' ? galleries : galleries.filter((g) => g.tipe === tab);
