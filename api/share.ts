@@ -18,6 +18,7 @@ interface ArticleRecord {
   slug?: string;
   subjudul?: string;
   gambarUtama?: string;
+  gambarTambahan?: string[];
   firstBodyImageUrl?: string;
   isiBerita?: string;
   isiSnippet?: string;
@@ -154,6 +155,11 @@ function buildImageCandidateUrls(
   const rawSources: string[] = [];
   if (article) {
     if (article.gambarUtama) rawSources.push(String(article.gambarUtama).trim());
+    if (Array.isArray(article.gambarTambahan)) {
+      for (const extra of article.gambarTambahan) {
+        if (extra) rawSources.push(String(extra).trim());
+      }
+    }
     if (article.firstBodyImageUrl) rawSources.push(String(article.firstBodyImageUrl).trim());
     const extracted = extractFirstImageFromHtml(article.isiBerita);
     if (extracted) rawSources.push(extracted);
