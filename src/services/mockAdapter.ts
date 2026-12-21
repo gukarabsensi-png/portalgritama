@@ -603,6 +603,9 @@ export class MockDataAdapter implements PortalDataAdapter {
         id: newId,
         slug: payload.slug || generateSlug(payload.judul),
         gambarUtama: sanitizeUrl(payload.gambarUtama),
+        gambarTambahan: Array.isArray(payload.gambarTambahan)
+          ? Array.from(new Set(payload.gambarTambahan.map((u) => sanitizeUrl(u)).filter(Boolean))).slice(0, 10)
+          : [],
         isiBerita: sanitizeRichHtml(payload.isiBerita),
         penulisId: actor.id,
         penulisNama: payload.penulisNama || actor.nama,
@@ -654,6 +657,16 @@ export class MockDataAdapter implements PortalDataAdapter {
         ...payload,
         slug: payload.slug ?? (payload.judul ? generateSlug(payload.judul) : current.slug),
         gambarUtama: payload.gambarUtama !== undefined ? sanitizeUrl(payload.gambarUtama) : current.gambarUtama,
+        gambarTambahan:
+          payload.gambarTambahan !== undefined
+            ? Array.from(
+                new Set(
+                  (Array.isArray(payload.gambarTambahan) ? payload.gambarTambahan : [])
+                    .map((u) => sanitizeUrl(u))
+                    .filter(Boolean)
+                )
+              ).slice(0, 10)
+            : current.gambarTambahan || [],
         isiBerita: payload.isiBerita !== undefined ? sanitizeRichHtml(payload.isiBerita) : current.isiBerita,
         status: nextStatus,
         featured: nextFeatured,
