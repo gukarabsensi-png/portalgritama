@@ -36,6 +36,8 @@ import {
   formatTanggalId,
   MAX_IMAGE_FILE_BYTES,
   normalizeSocialMediaSettings,
+  OPTIMIZED_IMAGE_TARGET_BYTES,
+  OPTIMIZED_IMAGE_TARGET_MB,
   resizeImageToDataUrl,
   ROLE_LABELS,
   SOCIAL_PLATFORM_META,
@@ -943,7 +945,7 @@ const readAndResizeImageFile = (
   file: File,
   maxWidth: number,
   preserveAlpha: boolean
-): Promise<string> => resizeImageToDataUrl(file, maxWidth, preserveAlpha, 1, false);
+): Promise<string> => resizeImageToDataUrl(file, maxWidth, preserveAlpha, OPTIMIZED_IMAGE_TARGET_MB, false);
 
 const asText = (val: unknown, fallback = ''): string => {
   if (val === null || val === undefined) return fallback;
@@ -1089,21 +1091,21 @@ export function SchoolSettingsPage() {
     if (!file) return;
     setUploadingField(target);
     try {
-      const wasLarge = file.size > MAX_IMAGE_FILE_BYTES;
+      const wasLarge = file.size > OPTIMIZED_IMAGE_TARGET_BYTES || file.type !== 'image/webp';
       const optimized = await readAndResizeImageFile(
         file,
         target === 'logo' ? 420 : 1440,
         target === 'logo'
       );
+      const outBytes = estimateDataUrlBytes(optimized);
       setForm((prev) => ({
         ...prev,
         ...(target === 'logo' ? { logoUrl: optimized } : { bannerUrl: optimized }),
       }));
-      const compressNote = wasLarge
-        ? ` Dikompres otomatis dari ${formatFileSize(file.size)} menjadi ${formatFileSize(
-            estimateDataUrlBytes(optimized)
-          )}.`
-        : '';
+      const compressNote =
+        wasLarge && outBytes < file.size
+          ? ` Dikompres otomatis dari ${formatFileSize(file.size)} menjadi ${formatFileSize(outBytes)} (WebP).`
+          : '';
       showToast(
         (target === 'logo'
           ? 'Logo sekolah berhasil dimuat. Klik "Simpan Identitas Sekolah" untuk menerapkan.'
@@ -1246,7 +1248,7 @@ export function SchoolSettingsPage() {
               onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
               className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
-            <p className="text-[11px] text-slate-400">Format PNG/JPG/WEBP (disarankan rasio 1:1 · maks. 1 MB, kompres otomatis).</p>
+            <p className="text-[11px] text-slate-400">Format PNG/JPG/WEBP (rasio 1:1 · otomatis dikompres WebP ≤ 280 KB).</p>
           </div>
 
           <div className="space-y-3">
