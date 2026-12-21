@@ -62,6 +62,88 @@ declare global {
   }
 }
 
+const EDGE_BYPASS_KEY = 'isip_edge_bypass_until_v1';
+const EDGE_PUBLIC_FNS = new Set<string>([
+  'getSchoolSettings',
+  'getDashboardSnapshot',
+  'getArticles',
+  'getCategories',
+  'getTags',
+  'getAnnouncements',
+  'getGalleries',
+  'getJobVacancies',
+  'getCareerEvents',
+  'getRecruitmentSchedules',
+  'getJobCategories',
+  'getTracerStatistics',
+]);
+
+function markEdgeBypass(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(EDGE_BYPASS_KEY, String(Date.now() + 90_000));
+  } catch {
+    // Abaikan jika storage tidak tersedia
+  }
+}
+
+function shouldBypassEdge(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const until = Number(window.localStorage.getItem(EDGE_BYPASS_KEY) || '0');
+    return until > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function canUseEdgeProxy(fnName: string, args: unknown[]): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.google?.script?.run) return false;
+  if (!EDGE_PUBLIC_FNS.has(fnName)) return false;
+  const host = window.location.hostname;
+  if (!host || host === 'localhost' || host === '127.0.0.1') return false;
+  if (fnName === 'getDashboardSnapshot' || fnName === 'getTracerStatistics') {
+    return !args[0];
+  }
+  if (
+    fnName === 'getArticles' ||
+    fnName === 'getAnnouncements' ||
+    fnName === 'getGalleries' ||
+    fnName === 'getJobVacancies'
+  ) {
+    return !args[0] && args[1] === true;
+  }
+  return true;
+}
+
+async function tryEdgeProxy<T>(fnName: string, args: unknown[]): Promise<ApiResponse<T> | null> {
+  if (!canUseEdgeProxy(fnName, args)) return null;
+  const params = new URLSearchParams({ fn: fnName });
+  if (fnName === 'getTracerStatistics' && args[1] && typeof args[1] === 'object') {
+    params.set('filters', JSON.stringify(args[1]));
+  }
+  if (shouldBypassEdge()) {
+    params.set('cb', String(Date.now()));
+  }
+  try {
+    const res = await fetch(`/api/portal?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'omit',
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return null;
+    const parsed = (await res.json()) as ApiResponse<T>;
+    if (parsed && typeof parsed === 'object' && typeof parsed.success === 'boolean') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function callGas<T>(fnName: string, ...args: unknown[]): Promise<ApiResponse<T>> {
   const runner = typeof window !== 'undefined' ? window.google?.script?.run : undefined;
   if (runner) {
@@ -71,6 +153,12 @@ async function callGas<T>(fnName: string, ...args: unknown[]): Promise<ApiRespon
         .withFailureHandler((err) => resolve({ success: false, error: err?.message || 'Apps Script error' }))
         [fnName](...args);
     });
+  }
+
+  // Untuk baca publik anonim di produksi (Vercel), utamakan Edge CDN proxy (/api/portal) agar kunjungan awal instan (< 200ms)
+  const edgeRes = await tryEdgeProxy<T>(fnName, args);
+  if (edgeRes && edgeRes.success) {
+    return edgeRes;
   }
 
   const gasUrl = APP_CONFIG.GAS_API_URL;
@@ -130,6 +218,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   private token = '';
   private readCache = new Map<string, CacheEntry>();
   private inflightCache = new Map<string, Promise<ApiResponse<unknown>>>();
+  private sessionCache: { token: string; expiresAt: number; response: ApiResponse<AuthSession | null> } | null = null;
 
   private getScopeKey(): string {
     return this.token ? `u:${this.token.slice(-12)}` : 'anon';
@@ -138,6 +227,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   private clearCache(): void {
     this.readCache.clear();
     this.inflightCache.clear();
+    this.sessionCache = null;
     clearAllSwrEntries();
   }
 
@@ -217,6 +307,7 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   private async mutateAndInvalidate<T>(action: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
     const res = await action();
     if (res && res.success) {
+      markEdgeBypass();
       this.clearCache();
     }
     return res;
@@ -285,6 +376,24 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       this.setCachedResponse('tracerStats:{}', staticTtl, { success: true, data: snap.tracerStatistics }, scope);
     }
     if (scope !== 'anon') {
+      if (Array.isArray(snap.articles)) {
+        const allArticles = snap.articles.slice().sort((a, b) =>
+          String(b.tanggalPublikasi || b.createdAt || '').localeCompare(String(a.tanggalPublikasi || a.createdAt || ''))
+        );
+        this.setCachedResponse(`articles:all:${scope}`, shortTtl, { success: true, data: allArticles }, scope);
+      }
+      if (Array.isArray(snap.announcements)) {
+        const allAnn = snap.announcements.slice().sort((a, b) =>
+          String(b.createdAt || b.tanggalMulai || '').localeCompare(String(a.createdAt || a.tanggalMulai || ''))
+        );
+        this.setCachedResponse(`announcements:all:${scope}`, shortTtl, { success: true, data: allAnn }, scope);
+      }
+      if (Array.isArray(snap.galleries)) {
+        this.setCachedResponse(`galleries:all:${scope}`, shortTtl, { success: true, data: snap.galleries }, scope);
+      }
+      if (Array.isArray(snap.jobVacancies)) {
+        this.setCachedResponse(`jobs:all:${scope}`, shortTtl, { success: true, data: snap.jobVacancies }, scope);
+      }
       if (Array.isArray(snap.alumni)) {
         this.setCachedResponse(`alumni:${scope}`, shortTtl, { success: true, data: snap.alumni }, scope);
       }
@@ -293,6 +402,16 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       }
       if (Array.isArray(snap.tracerStudies)) {
         this.setCachedResponse(`tracers:${scope}`, shortTtl, { success: true, data: snap.tracerStudies }, scope);
+      }
+      if (Array.isArray(snap.notifications)) {
+        this.setCachedResponse(`notifications:${scope}`, shortTtl, { success: true, data: snap.notifications }, scope);
+        notifySwrUpdate(`notifications:${scope}`);
+      }
+      if (Array.isArray(snap.users) && snap.users.length > 0) {
+        this.setCachedResponse(`users:${scope}`, shortTtl, { success: true, data: snap.users }, scope);
+      }
+      if (Array.isArray(snap.activityLogs) && snap.activityLogs.length > 0) {
+        this.setCachedResponse(`activityLogs:${scope}`, shortTtl, { success: true, data: snap.activityLogs }, scope);
       }
     }
   }
@@ -351,10 +470,23 @@ export class AppsScriptAdapter implements PortalDataAdapter {
     if (!this.token) {
       return { success: true, data: null };
     }
+    if (
+      this.sessionCache &&
+      this.sessionCache.token === this.token &&
+      this.sessionCache.expiresAt > Date.now()
+    ) {
+      return this.sessionCache.response;
+    }
     const res = await callGas<AuthSession | null>('getCurrentUser', this.token);
     if (!res.success || !res.data) {
       this.token = '';
       this.clearCache();
+    } else {
+      this.sessionCache = {
+        token: this.token,
+        expiresAt: Date.now() + 60_000,
+        response: res,
+      };
     }
     return res;
   };
@@ -362,8 +494,19 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   changeOwnPassword = (currentPassword: string, newPassword: string) =>
     callGas<null>('changeOwnPassword', this.token, currentPassword, newPassword);
 
-  getSchoolSettings = () =>
-    this.cachedRead('schoolSettings', 180_000, () => callGas<SchoolSettings>('getSchoolSettings'));
+  getSchoolSettings = () => {
+    const scope = this.getScopeKey();
+    const inflightSnap = this.inflightCache.get(`snapshot:${scope}`);
+    if (inflightSnap) {
+      return (inflightSnap as Promise<ApiResponse<PortalDatabase>>).then((snapRes) => {
+        if (snapRes.success && snapRes.data?.schoolSettings) {
+          return { success: true, data: snapRes.data.schoolSettings } as ApiResponse<SchoolSettings>;
+        }
+        return this.cachedRead('schoolSettings', 180_000, () => callGas<SchoolSettings>('getSchoolSettings'));
+      });
+    }
+    return this.cachedRead('schoolSettings', 180_000, () => callGas<SchoolSettings>('getSchoolSettings'));
+  };
 
   updateSchoolSettings = async (payload: Partial<SchoolSettings>): Promise<ApiResponse<SchoolSettings>> => {
     try {
@@ -400,8 +543,37 @@ export class AppsScriptAdapter implements PortalDataAdapter {
   };
 
   incrementArticleViews = async (id: string) => {
-    await callGas<null>('incrementArticleViews', id);
+    if (!id) return;
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const guardKey = `isip_viewed_art:${id}`;
+      try {
+        if (window.sessionStorage.getItem(guardKey) === '1') return;
+        window.sessionStorage.setItem(guardKey, '1');
+      } catch {
+        // Lanjutkan jika sessionStorage dibatasi
+      }
+    }
+    void callGas<null>('incrementArticleViews', id);
   };
+
+  private async offloadImageList(
+    rawList: string[] | undefined,
+    basePrefix: string,
+    folderKey: MediaFile['folder']
+  ): Promise<string[]> {
+    if (!Array.isArray(rawList) || rawList.length === 0) return [];
+    const results = await Promise.all(
+      rawList.slice(0, 10).map(async (item, index) => {
+        const clean = String(item || '').trim();
+        if (!clean) return '';
+        if (clean.startsWith('data:')) {
+          return (await this.offloadDataUrl(clean, `${basePrefix}-${index + 1}`, folderKey)) || '';
+        }
+        return clean;
+      })
+    );
+    return results.filter(Boolean);
+  }
 
   createArticle = async (
     payload: Omit<Article, 'id' | 'createdAt' | 'updatedAt' | 'views'>
@@ -411,6 +583,13 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       if (nextPayload.gambarUtama?.startsWith('data:')) {
         nextPayload.gambarUtama =
           (await this.offloadDataUrl(nextPayload.gambarUtama, nextPayload.slug || 'media-berita', 'ARTICLES')) || '';
+      }
+      if (Array.isArray(nextPayload.gambarTambahan)) {
+        nextPayload.gambarTambahan = await this.offloadImageList(
+          nextPayload.gambarTambahan,
+          `${nextPayload.slug || 'media-berita'}-galeri`,
+          'ARTICLES'
+        );
       }
       return this.mutateAndInvalidate(() => callGas<Article>('createArticle', this.token, nextPayload));
     } catch (e) {
@@ -424,6 +603,13 @@ export class AppsScriptAdapter implements PortalDataAdapter {
       if (nextPayload.gambarUtama?.startsWith('data:')) {
         nextPayload.gambarUtama =
           (await this.offloadDataUrl(nextPayload.gambarUtama, `artikel-${id}`, 'ARTICLES')) || '';
+      }
+      if (Array.isArray(nextPayload.gambarTambahan)) {
+        nextPayload.gambarTambahan = await this.offloadImageList(
+          nextPayload.gambarTambahan,
+          `artikel-${id}-galeri`,
+          'ARTICLES'
+        );
       }
       return this.mutateAndInvalidate(() => callGas<Article>('updateArticle', this.token, id, nextPayload));
     } catch (e) {
