@@ -144,6 +144,7 @@ export interface Article extends BaseRecord {
   categoryId: string;
   tagIds: string[];
   gambarUtama: string;
+  gambarTambahan?: string[];
   isiBerita: string;
   penulisId: string;
   penulisNama: string;
