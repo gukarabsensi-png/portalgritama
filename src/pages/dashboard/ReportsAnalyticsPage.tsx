@@ -19,6 +19,7 @@ import { TracerFilterParams } from '../../services/dataAdapter';
 import { Alumni, AlumniWorkStatus, Company, TracerStatistics, TracerStudy } from '../../types/portal';
 import { attemptBrowserPrint, downloadTracerReportPdf, exportToExcel } from '../../utils/exportUtils';
 import { formatTanggalId } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 type ReportTab =
   | 'angkatan'
@@ -57,21 +58,76 @@ export function ReportsAnalyticsPage() {
     periode: 'ALL',
   });
 
-  useEffect(() => {
-    Promise.all([adapter.getAlumni(), adapter.getCompanies(), adapter.getTracerStudies()]).then(
-      ([aRes, cRes, tRes]) => {
-        if (aRes.success && aRes.data) setAlumni(aRes.data);
-        if (cRes.success && cRes.data) setCompanies(cRes.data);
-        if (tRes.success && tRes.data) setTracers(tRes.data);
-      }
-    );
-  }, [adapter]);
+  const [defaultStats, setDefaultStats] = useState<TracerStatistics | null>(null);
+
+  const isDefaultFilters =
+    filters.tahunLulus === 'ALL' &&
+    filters.jurusan === 'ALL' &&
+    filters.status === 'ALL' &&
+    filters.perusahaan === 'ALL' &&
+    filters.periode === 'ALL';
 
   useEffect(() => {
-    adapter.getTracerStatistics(filters).then((res) => {
-      if (res.success && res.data) setStats(res.data);
+    let active = true;
+    const loadSnapshot = () => {
+      adapter.getDashboardSnapshot().then((snapRes) => {
+        if (!active || !snapRes.success || !snapRes.data) return;
+        setAlumni(snapRes.data.alumni || []);
+        setCompanies(snapRes.data.companies || []);
+        setTracers(snapRes.data.tracerStudies || []);
+        if (snapRes.data.tracerStatistics) {
+          setDefaultStats(snapRes.data.tracerStatistics);
+          if (isDefaultFilters) setStats(snapRes.data.tracerStatistics);
+        } else if (isDefaultFilters) {
+          adapter
+            .getTracerStatistics({
+              tahunLulus: 'ALL',
+              jurusan: 'ALL',
+              status: 'ALL',
+              perusahaan: 'ALL',
+              periode: 'ALL',
+            })
+            .then((statRes) => {
+              if (active && statRes.success && statRes.data) {
+                setDefaultStats(statRes.data);
+                setStats(statRes.data);
+              }
+            });
+        }
+      });
+    };
+    loadSnapshot();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('alumni:') ||
+        key.startsWith('companies:') ||
+        key.startsWith('tracers:')
+      ) {
+        loadSnapshot();
+      }
     });
-  }, [adapter, filters]);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [adapter, isDefaultFilters]);
+
+  useEffect(() => {
+    if (isDefaultFilters) {
+      if (defaultStats) {
+        setStats(defaultStats);
+      }
+      return;
+    }
+    let active = true;
+    adapter.getTracerStatistics(filters).then((res) => {
+      if (active && res.success && res.data) setStats(res.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adapter, filters, isDefaultFilters, defaultStats]);
 
   useEffect(() => {
     document.body.classList.toggle('print-modal-active', printPreviewOpen);
