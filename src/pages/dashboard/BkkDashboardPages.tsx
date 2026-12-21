@@ -34,6 +34,7 @@ import {
   getEffectiveJobStatus,
   isJobDeadlinePassed,
 } from '../../utils/security';
+import { subscribeSwrUpdates } from '../../utils/swrCache';
 
 export function BkkOverviewPage() {
   const { adapter, session, showToast, askConfirm } = usePortal();
@@ -102,22 +103,31 @@ export function BkkOverviewPage() {
   });
 
   const load = async () => {
-    const [cRes, jRes, aRes, eRes, sRes] = await Promise.all([
-      adapter.getCompanies(),
-      adapter.getJobVacancies(false),
-      adapter.getJobApplications(),
-      adapter.getCareerEvents(),
-      adapter.getRecruitmentSchedules(),
-    ]);
-    if (cRes.success && cRes.data) setCompanies(cRes.data);
-    if (jRes.success && jRes.data) setJobs(jRes.data);
-    if (aRes.success && aRes.data) setApplications(aRes.data);
-    if (eRes.success && eRes.data) setEvents(eRes.data);
-    if (sRes.success && sRes.data) setSchedules(sRes.data);
+    const snapRes = await adapter.getDashboardSnapshot();
+    if (snapRes.success && snapRes.data) {
+      setCompanies(snapRes.data.companies || []);
+      setJobs(snapRes.data.jobVacancies || []);
+      setApplications(snapRes.data.jobApplications || []);
+      setEvents(snapRes.data.careerEvents || []);
+      setSchedules(snapRes.data.recruitmentSchedules || []);
+    }
   };
 
   useEffect(() => {
     load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('companies:') ||
+        key.startsWith('jobs:') ||
+        key.startsWith('jobApps:') ||
+        key === 'careerEvents' ||
+        key === 'recruitmentSchedules'
+      ) {
+        load();
+      }
+    });
+    return unsub;
   }, [adapter]);
 
   const role = session?.user.role;
@@ -1274,31 +1284,38 @@ export function JobsManagerPage() {
   });
 
   const load = async () => {
-    const [jRes, cRes, catRes] = await Promise.all([
-      adapter.getJobVacancies(false),
-      adapter.getCompanies(),
-      adapter.getJobCategories(),
-    ]);
-    if (jRes.success && jRes.data) {
+    const snapRes = await adapter.getDashboardSnapshot();
+    if (snapRes.success && snapRes.data) {
+      const allJobs = snapRes.data.jobVacancies || [];
       if (session?.user.role === 'PERUSAHAAN') {
-        setJobs(jRes.data.filter((j) => j.companyId === session.user.companyId));
+        setJobs(allJobs.filter((j) => j.companyId === session.user.companyId));
       } else {
-        setJobs(jRes.data);
+        setJobs(allJobs);
       }
-    }
-    if (cRes.success && cRes.data) {
-      setCompanies(cRes.data);
+      const compList = snapRes.data.companies || [];
+      setCompanies(compList);
       setForm((prev) => ({
         ...prev,
-        companyId: prev.companyId || session?.user.companyId || cRes.data?.[0]?.id || '',
-        kontakHrd: prev.kontakHrd || cRes.data?.[0]?.emailHrd || '',
+        companyId: prev.companyId || session?.user.companyId || compList[0]?.id || '',
+        kontakHrd: prev.kontakHrd || compList[0]?.emailHrd || '',
       }));
+      setCategories(snapRes.data.jobCategories || []);
     }
-    if (catRes.success && catRes.data) setCategories(catRes.data);
   };
 
   useEffect(() => {
     load();
+    const unsub = subscribeSwrUpdates((key) => {
+      if (
+        key.startsWith('snapshot:') ||
+        key.startsWith('jobs:') ||
+        key.startsWith('companies:') ||
+        key === 'jobCategories'
+      ) {
+        load();
+      }
+    });
+    return unsub;
   }, [adapter, session?.user.companyId]);
 
   const role = session?.user.role;
